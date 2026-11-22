@@ -51,6 +51,7 @@
         <button class="admin-tab-btn" data-admin-tab="coins" type="button">Coins</button>
         <button class="admin-tab-btn" data-admin-tab="requests" type="button">Join Requests</button>
         <button class="admin-tab-btn" data-admin-tab="market" type="button">Market</button>
+        <button class="admin-tab-btn" data-admin-tab="rules" type="button">Rules</button>
       </div>
 
       <!-- ============ TAB: OVERVIEW ============ -->
@@ -625,6 +626,63 @@
           <div id="rs-loading" style="font-size:13px; color:var(--text-soft);"><span class="spinner"></span> Loading...</div>
           <div class="hidden" id="rs-body"></div>
         </div>
+      </div>
+
+      <!-- ============ TAB: RULES ============ -->
+      <div class="admin-tab-panel hidden" id="admin-tab-rules">
+
+        <div class="panel">
+          <h1>Tournament rules</h1>
+          <p class="sub">The page players read inside the app (Tournaments → Tournament rules). Write the rules in Arabic. Every rule keeps the date it was published, and players see a "New" mark on the ones added since their last visit.</p>
+          <div class="msg error" id="rules-error"></div>
+          <div class="msg success" id="rules-success"></div>
+          <div id="rules-loading" style="font-size:13px; color:var(--text-soft);"><span class="spinner"></span> Loading...</div>
+          <div class="hidden" id="rules-editor">
+            <form id="rules-section-form" style="display:flex; gap:8px; align-items:flex-end; margin-bottom:14px;">
+              <div class="field" style="flex:1; margin:0;">
+                <label for="rules-section-name">New section</label>
+                <input type="text" id="rules-section-name" dir="rtl" required maxlength="60" placeholder="مثال: الانسحاب والإصابة">
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm" style="flex-shrink:0;">Add section</button>
+            </form>
+            <div id="rules-list"></div>
+            <div class="hint hidden" id="rules-empty">No sections yet — add a section above, then add rules to it.</div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px;">
+          <h1 id="rules-form-title">Add a rule</h1>
+          <form id="rules-form">
+            <div class="field">
+              <label for="rules-f-section">Section</label>
+              <select id="rules-f-section"></select>
+            </div>
+            <div class="field">
+              <label for="rules-f-title">The rule (one clear line)</label>
+              <input type="text" id="rules-f-title" dir="rtl" required maxlength="200" placeholder="مثال: ماتش التالت والرابع إجباري ويتلعب قبل النهائي">
+            </div>
+            <div class="field">
+              <label for="rules-f-body">Details (optional — players tap the rule to read them)</label>
+              <textarea id="rules-f-body" dir="rtl" rows="4" maxlength="1500" style="width:100%; padding:13px 14px; border-radius:var(--radius-sm); border:1.5px solid var(--border); background:var(--panel); color:var(--text); font-family:var(--font-body); font-size:15px; outline:none; resize:vertical;"></textarea>
+            </div>
+            <div class="field" id="rules-f-real-wrap" style="display:none; align-items:center; gap:8px;">
+              <input type="checkbox" id="rules-f-real" checked style="width:auto;">
+              <label for="rules-f-real" style="margin:0;">This is a real change (players see it as "New" again). Untick it for a typo fix.</label>
+            </div>
+            <button type="submit" class="btn btn-primary" id="rules-f-btn" disabled>Add rule</button>
+            <button type="button" class="btn btn-ghost hidden" id="rules-f-cancel" style="margin-top:8px;">Cancel edit</button>
+          </form>
+        </div>
+
+        <div class="panel" style="margin-top:16px; margin-bottom:16px;">
+          <h1>WhatsApp messages</h1>
+          <p class="sub">Keep WhatsApp short: one pinned message that points to the rules page, then a 2-line message whenever a rule is added or changed (the "WhatsApp" button next to each rule). Tick rules in the list above to send a reminder of just those before a tournament.</p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-ghost btn-sm" id="rules-copy-pin" type="button">Copy the pinned message</button>
+            <button class="btn btn-ghost btn-sm" id="rules-copy-picked" type="button">Copy the ticked rules as a message</button>
+          </div>
+        </div>
+
       </div>
 
       <!-- ============ TAB: MARKET ============ -->
