@@ -188,7 +188,6 @@ function enterAdmin() {
   initMarketItemsTab();
   initStoreOrdersTab();
   initResultsTab();
-  initRulesTab();
 }
 
 // ---------------- admin tab switcher ----------------
@@ -1191,223 +1190,6 @@ $("tm-balance-out").addEventListener("click", async (e) => {
   }
 });
 $("tm-tournament").addEventListener("change", () => { $("tm-balance-out").innerHTML = ""; });
-
-// =========================================================================
-// ---------------- Tournament rules (the page players read in the app) ----------------
-// Stored as ONE document, config/tournamentRules: { sections: [{ id, title, rules: [{ id, title, body,
-// createdAt, updatedAt }] }] } (times are plain milliseconds). Players only ever read it.
-// Rules are written in Arabic. Numbering runs through the whole page (1, 2, 3 ...) so a rule can be
-// quoted as "rule 12" — the same numbers the players see.
-// =========================================================================
-const RULES_REF = doc(db, "config", "tournamentRules");
-const RULES_LINK = "padelx.me/#rules";
-const RULES_PATH = "(البطولات ← قواعد البطولات)";
-const rulesAdmin = { sections: [], editing: null };
-const rulesNewId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-
-async function initRulesTab() {
-  $("rules-loading").classList.remove("hidden");
-  $("rules-editor").classList.add("hidden");
-  try {
-    const snap = await getDoc(RULES_REF);
-    const d = snap.exists() ? snap.data() : {};
-    rulesAdmin.sections = Array.isArray(d.sections) ? d.sections : [];
-    rulesAdmin.sections.forEach((s) => { if (!Array.isArray(s.rules)) s.rules = []; });
-    renderRulesAdmin();
-    $("rules-loading").classList.add("hidden");
-    $("rules-editor").classList.remove("hidden");
-  } catch (err) {
-    console.error(err);
-    $("rules-loading").textContent = "Couldn't load the rules.";
-  }
-}
-
-async function rulesCommit(okMsg) {
-  hideMsg($("rules-error"));
-  hideMsg($("rules-success"));
-  try {
-    await setDoc(RULES_REF, { sections: rulesAdmin.sections, updatedAt: serverTimestamp() });
-    renderRulesAdmin();
-    if (okMsg) showMsg($("rules-success"), okMsg);
-    return true;
-  } catch (err) {
-    console.error(err);
-    showMsg($("rules-error"), "Something went wrong saving, so nothing was changed. Try again.");
-    await initRulesTab(); // go back to what is really saved
-    return false;
-  }
-}
-
-function rulesNumbering() {
-  const nums = new Map();
-  let n = 0;
-  rulesAdmin.sections.forEach((s) => (s.rules || []).forEach((r) => nums.set(r.id, ++n)));
-  return nums;
-}
-
-function renderRulesAdmin() {
-  const nums = rulesNumbering();
-  const secs = rulesAdmin.sections;
-  $("rules-empty").classList.toggle("hidden", secs.length > 0);
-  $("rules-list").innerHTML = secs.map((s, si) => `
-    <div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius-sm); padding:10px 14px; margin-bottom:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;">
-        <strong dir="rtl" style="font-size:14px;">${escapeHtml(s.title || "—")}</strong>
-        <span style="white-space:nowrap;">
-          <button class="link-btn" data-sec-rename="${s.id}" type="button" style="font-size:12px;">Rename</button>
-          <button class="link-btn" data-sec-up="${s.id}" type="button" ${si === 0 ? "disabled" : ""} style="font-size:12px;">↑</button>
-          <button class="link-btn" data-sec-down="${s.id}" type="button" ${si === secs.length - 1 ? "disabled" : ""} style="font-size:12px;">↓</button>
-          <button class="link-btn" data-sec-del="${s.id}" type="button" style="font-size:12px; color:var(--danger);">Delete</button>
-        </span>
-      </div>
-      ${(s.rules || []).length === 0 ? '<div class="hint">No rules in this section yet.</div>' : (s.rules || []).map((r, ri) => `
-        <div style="display:flex; gap:10px; align-items:flex-start; padding:9px 0; border-top:1px solid var(--border);">
-          <input type="checkbox" data-pick="${r.id}" style="width:auto; margin-top:5px;">
-          <span style="font-family:var(--font-mono); font-size:12px; color:var(--text-soft); min-width:22px; padding-top:2px;">${nums.get(r.id)}</span>
-          <div style="flex:1; min-width:0;">
-            <div dir="rtl" style="font-size:13.5px; line-height:1.7;">${escapeHtml(r.title || "—")}${r.body ? ' <span style="color:var(--text-soft); font-size:11px;">· details</span>' : ""}</div>
-            <div style="margin-top:4px;">
-              <button class="link-btn" data-rule-wa="${s.id}|${r.id}" type="button" style="font-size:12px;">WhatsApp</button>
-              <button class="link-btn" data-rule-edit="${s.id}|${r.id}" type="button" style="font-size:12px;">Edit</button>
-              <button class="link-btn" data-rule-up="${s.id}|${r.id}" type="button" ${ri === 0 ? "disabled" : ""} style="font-size:12px;">↑</button>
-              <button class="link-btn" data-rule-down="${s.id}|${r.id}" type="button" ${ri === (s.rules || []).length - 1 ? "disabled" : ""} style="font-size:12px;">↓</button>
-              <button class="link-btn" data-rule-del="${s.id}|${r.id}" type="button" style="font-size:12px; color:var(--danger);">Delete</button>
-            </div>
-          </div>
-        </div>`).join("")}
-    </div>`).join("");
-
-  const sel = $("rules-f-section");
-  const keep = sel.value;
-  sel.innerHTML = secs.length
-    ? secs.map((s) => `<option value="${s.id}">${escapeHtml(s.title || "—")}</option>`).join("")
-    : '<option value="">Add a section first</option>';
-  if (keep && secs.some((s) => s.id === keep)) sel.value = keep;
-  $("rules-f-btn").disabled = secs.length === 0;
-}
-
-function rulesResetForm() {
-  rulesAdmin.editing = null;
-  $("rules-form").reset();
-  $("rules-form-title").textContent = "Add a rule";
-  $("rules-f-btn").textContent = "Add rule";
-  $("rules-f-cancel").classList.add("hidden");
-  $("rules-f-real-wrap").style.display = "none";
-}
-
-const rulesFind = (ref) => {
-  const [secId, ruleId] = ref.split("|");
-  const sec = rulesAdmin.sections.find((s) => s.id === secId);
-  const rule = sec && (sec.rules || []).find((r) => r.id === ruleId);
-  return { sec, rule };
-};
-const rulesMove = (arr, i, d) => { const j = i + d; if (j < 0 || j >= arr.length) return false; [arr[i], arr[j]] = [arr[j], arr[i]]; return true; };
-
-function rulesCopy(text, okMsg) {
-  hideMsg($("rules-error"));
-  navigator.clipboard.writeText(text)
-    .then(() => showMsg($("rules-success"), okMsg))
-    .catch(() => showMsg($("rules-error"), "Couldn't copy. Try again."));
-}
-
-$("rules-section-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const title = $("rules-section-name").value.trim();
-  if (!title) return;
-  rulesAdmin.sections.push({ id: rulesNewId(), title, rules: [] });
-  if (await rulesCommit("Section added.")) $("rules-section-name").value = "";
-});
-
-$("rules-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const title = $("rules-f-title").value.trim();
-  const body = $("rules-f-body").value.trim();
-  if (!title) return;
-  const now = Date.now();
-  if (rulesAdmin.editing) {
-    const { rule } = rulesFind(`${rulesAdmin.editing.secId}|${rulesAdmin.editing.ruleId}`);
-    if (!rule) { rulesResetForm(); return; }
-    rule.title = title;
-    rule.body = body;
-    if ($("rules-f-real").checked) rule.updatedAt = now;
-    rulesResetForm();
-    await rulesCommit("Rule updated.");
-    return;
-  }
-  const sec = rulesAdmin.sections.find((s) => s.id === $("rules-f-section").value);
-  if (!sec) return;
-  sec.rules.push({ id: rulesNewId(), title, body, createdAt: now, updatedAt: now });
-  if (await rulesCommit("Rule added. Players see it as New.")) { $("rules-f-title").value = ""; $("rules-f-body").value = ""; }
-});
-
-$("rules-f-cancel").addEventListener("click", rulesResetForm);
-
-$("rules-list").addEventListener("click", async (e) => {
-  const t = e.target;
-  let el;
-  if ((el = t.closest("[data-sec-rename]"))) {
-    const s = rulesAdmin.sections.find((x) => x.id === el.dataset.secRename);
-    const name = s && prompt("Section name (Arabic):", s.title || "");
-    if (name && name.trim()) { s.title = name.trim(); await rulesCommit("Section renamed."); }
-  } else if ((el = t.closest("[data-sec-up]"))) {
-    const i = rulesAdmin.sections.findIndex((x) => x.id === el.dataset.secUp);
-    if (rulesMove(rulesAdmin.sections, i, -1)) await rulesCommit();
-  } else if ((el = t.closest("[data-sec-down]"))) {
-    const i = rulesAdmin.sections.findIndex((x) => x.id === el.dataset.secDown);
-    if (rulesMove(rulesAdmin.sections, i, 1)) await rulesCommit();
-  } else if ((el = t.closest("[data-sec-del]"))) {
-    const i = rulesAdmin.sections.findIndex((x) => x.id === el.dataset.secDel);
-    const s = rulesAdmin.sections[i];
-    if (s && confirm(`Delete the section "${s.title}"${(s.rules || []).length ? ` and its ${s.rules.length} rule(s)` : ""}? This can't be undone.`)) {
-      rulesAdmin.sections.splice(i, 1);
-      if (rulesAdmin.editing && rulesAdmin.editing.secId === s.id) rulesResetForm();
-      await rulesCommit("Section deleted.");
-    }
-  } else if ((el = t.closest("[data-rule-edit]"))) {
-    const { sec, rule } = rulesFind(el.dataset.ruleEdit);
-    if (!rule) return;
-    rulesAdmin.editing = { secId: sec.id, ruleId: rule.id };
-    $("rules-f-section").value = sec.id;
-    $("rules-f-title").value = rule.title || "";
-    $("rules-f-body").value = rule.body || "";
-    $("rules-f-real").checked = true;
-    $("rules-form-title").textContent = "Edit rule";
-    $("rules-f-btn").textContent = "Save changes";
-    $("rules-f-cancel").classList.remove("hidden");
-    $("rules-f-real-wrap").style.display = "flex";
-    $("rules-form").scrollIntoView({ behavior: "smooth", block: "center" });
-  } else if ((el = t.closest("[data-rule-up]")) || (el = t.closest("[data-rule-down]"))) {
-    const up = el.hasAttribute("data-rule-up");
-    const { sec, rule } = rulesFind(up ? el.dataset.ruleUp : el.dataset.ruleDown);
-    if (rule && rulesMove(sec.rules, sec.rules.indexOf(rule), up ? -1 : 1)) await rulesCommit();
-  } else if ((el = t.closest("[data-rule-del]"))) {
-    const { sec, rule } = rulesFind(el.dataset.ruleDel);
-    if (rule && confirm(`Delete this rule?\n\n${rule.title}\n\nThis can't be undone.`)) {
-      sec.rules.splice(sec.rules.indexOf(rule), 1);
-      if (rulesAdmin.editing && rulesAdmin.editing.ruleId === rule.id) rulesResetForm();
-      await rulesCommit("Rule deleted.");
-    }
-  } else if ((el = t.closest("[data-rule-wa]"))) {
-    const { rule } = rulesFind(el.dataset.ruleWa);
-    if (!rule) return;
-    const body = (rule.body || "").trim();
-    const short = body.length > 220 ? body.slice(0, 220).trim() + "…" : body;
-    rulesCopy(`📢 تحديث في قواعد بطولات Padel X\n\n${rule.title}${short ? `\n${short}` : ""}\n\nالقواعد كاملة في التطبيق:\n${RULES_LINK}\n${RULES_PATH}`, "WhatsApp message copied ✓");
-  }
-});
-
-$("rules-copy-pin").addEventListener("click", () => {
-  rulesCopy(`📌 قواعد بطولات Padel X\n\nكل قواعد البطولات في مكان واحد، وبتتحدّث أول بأول:\n${RULES_LINK}\n${RULES_PATH}`, "Pinned message copied ✓");
-});
-
-$("rules-copy-picked").addEventListener("click", () => {
-  const picked = new Set(Array.from($("rules-list").querySelectorAll("[data-pick]:checked")).map((c) => c.dataset.pick));
-  if (picked.size === 0) { hideMsg($("rules-success")); showMsg($("rules-error"), "Tick at least one rule in the list first."); return; }
-  const nums = rulesNumbering();
-  const lines = [];
-  rulesAdmin.sections.forEach((s) => (s.rules || []).forEach((r) => { if (picked.has(r.id)) lines.push(`${nums.get(r.id)}) ${r.title}`); }));
-  rulesCopy(`📌 قواعد مهمة قبل البطولة\n\n${lines.join("\n\n")}\n\nكل القواعد في التطبيق:\n${RULES_LINK}\n${RULES_PATH}`, "Message copied ✓");
-});
 
 async function loadCoinTournamentSelect(selectId) {
   const snap = await getDocs(query(collection(db, "tournaments"), orderBy("createdAt", "desc")));
@@ -3088,29 +2870,11 @@ function rsFixtureRow(f, locked) {
     <div data-fx-row="${f.id}" style="padding:12px 0; border-bottom:1px solid var(--border);">
       <div style="display:flex; justify-content:space-between; align-items:center;">
         <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-soft);">#${f.order} · ${escapeHtml(f.label)}</span>
-        ${f.done
-          ? (f.kind === "walkover"
-            ? '<span class="badge-pill silver">✓ Excused walkover · no points</span>'
-            : f.forfeit || f.retired
-              ? `<span class="badge-pill bronze">✓ Forfeit (T${(f.forfeit || f.retired) === 1 ? f.team1Number : f.team2Number})</span>`
-              : '<span class="badge-pill gold">✓ Done</span>')
-          : '<span class="badge-pill silver">To play</span>'}
+        ${f.done ? '<span class="badge-pill gold">✓ Done</span>' : '<span class="badge-pill silver">To play</span>'}
       </div>
       ${line(rsTeam(f.team1Players, f.team1Number), 1, f.done ? f.score1 : "")}
       ${line(rsTeam(f.team2Players, f.team2Number), 2, f.done ? f.score2 : "")}
-      ${locked ? "" : `<div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:8px;">
-        <button class="btn btn-ghost btn-sm" data-save-fx="${f.id}" type="button">Save result</button>
-        <button class="link-btn" data-more-fx="${f.id}" type="button" style="font-size:12px;">Forfeit / walkover…</button>
-      </div>
-      <div class="hidden" data-more-block="${f.id}" style="margin-top:8px; padding:10px 12px; background:var(--panel-alt); border:1px solid var(--border); border-radius:var(--radius-sm);">
-        <div style="font-size:12px; color:var(--text-soft); line-height:1.6; margin-bottom:8px;"><strong>Forfeit</strong> = a team didn't show up, left, or stopped mid-match without an accepted excuse: it's recorded as a 3-6 loss for that team and points apply like any played match.<br><strong>Excused walkover</strong> = an excuse you accept (injury, emergency): the other team wins 6-0 in the standings and nobody gets or loses points.</div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="ff1" type="button">T${f.team1Number} forfeits</button>
-          <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="ff2" type="button">T${f.team2Number} forfeits</button>
-          <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="wo1" type="button">Excused: T${f.team1Number} wins</button>
-          <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="wo2" type="button">Excused: T${f.team2Number} wins</button>
-        </div>
-      </div>`}
+      ${locked ? "" : `<button class="btn btn-ghost btn-sm" data-save-fx="${f.id}" type="button" style="margin-top:8px;">Save result</button>`}
     </div>`;
 }
 
@@ -3295,7 +3059,7 @@ function renderResults() {
     if (!applied) {
       const groupsDone = [1, 2, 3].every((g) => br.standings[g].complete);
       const needChoice = groupsDone && overrides.qualifiers === undefined && !fixtures.some((f) => f.stage !== "group");
-      const label = br.next ? { ko: "knockout matches (3)", semi: "semi-final", final: br.qualifiers === 8 ? "final + 3rd place match" : "final", qf: "quarter-finals (4)", sf: "semi-finals (2)" }[br.next.stage] : null;
+      const label = br.next ? { ko: "knockout matches (3)", semi: "semi-final", final: "final", qf: "quarter-finals (4)", sf: "semi-finals (2)" }[br.next.stage] : null;
       if (groupsDone) html += rsQualifiersHtml(br, needChoice);
       html += `<div style="display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 4px;">
         ${label ? `<button class="btn btn-primary btn-sm" id="rs-generate-next" type="button" ${needChoice ? "disabled" : ""}>Generate ${label}</button>` : ""}
@@ -3314,11 +3078,11 @@ function renderResults() {
     }
     if (!applied && br.qualifiers === 8) {
       if (br.thirdPlan) {
-        html += `<div style="margin-top:14px;"><button class="btn btn-ghost btn-sm" id="rs-add-third" type="button">Add 3rd place match</button>
-          <div class="hint" style="margin-top:6px;">The 3rd place match is part of the tournament (played before the final). Add it back if you removed it. A team that doesn't show up forfeits it.</div></div>`;
+        html += `<div style="margin-top:14px;"><button class="btn btn-ghost btn-sm" id="rs-add-third" type="button">Add 3rd place match (optional)</button>
+          <div class="hint" style="margin-top:6px;">Only the matches you add get points. If you don't play it, just leave it out.</div></div>`;
       } else if (br.hasThird) {
         html += `<div style="margin-top:14px;"><button class="btn btn-ghost btn-sm" id="rs-remove-third" type="button" style="color:var(--danger);">Remove 3rd place match</button>
-          <div class="hint" style="margin-top:6px;">Can't be played? Remove it — both semi-final losers then share 3rd place and it doesn't count for points.</div></div>`;
+          <div class="hint" style="margin-top:6px;">Not played? Remove it — it won't count for points.</div></div>`;
       }
     }
     if (br.placement) {
@@ -3347,8 +3111,6 @@ $("rs-body").addEventListener("click", (e) => {
   if (rs.busy) return;
   let el;
   if ((el = t.closest("[data-save-fx]"))) rsSaveFixture(el.dataset.saveFx);
-  else if ((el = t.closest("[data-more-fx]"))) { const b = document.querySelector(`[data-more-block="${el.dataset.moreFx}"]`); if (b) b.classList.toggle("hidden"); }
-  else if ((el = t.closest("[data-special-fx]"))) rsSaveSpecial(el.dataset.specialFx, el.dataset.mode);
   else if (t.closest("#rs-generate-groups")) rsGenerateGroups();
   else if (t.closest("#rs-generate-next")) rsGenerateNext();
   else if (t.closest("#rs-reset")) rsResetAll();
@@ -3454,48 +3216,6 @@ async function rsSaveFixture(fxId) {
       if (br.staleIds.length) await deleteFixtures(rs.tid, br.staleIds);
       await loadResults(rs.tid);
       rsOk("Result saved.");
-    } catch (err) {
-      console.error(err);
-      rsErr("Something went wrong saving that result. Try again.");
-    }
-  });
-}
-
-// Forfeit / excused walkover (the normal "Save result" is unchanged).
-//  ff1 / ff2 : that team didn't show up, left, or stopped mid-match without an accepted excuse
-//              -> recorded as a 3-6 loss for it; points apply like any played match
-//  wo1 / wo2 : an excuse you accept (injury, emergency): the team named in the button wins
-//              6-0 in the standings / bracket and NOBODY gets or loses points
-async function rsSaveSpecial(fxId, mode) {
-  rsClear();
-  const f = rs.fixtures.find((x) => x.id === fxId);
-  if (!f) return;
-  const tn = (side) => `T${side === 1 ? f.team1Number : f.team2Number}`;
-  let s1, s2, extra;
-
-  if (mode === "ff1" || mode === "ff2") {
-    const l = mode === "ff1" ? 1 : 2;
-    const w = l === 1 ? 2 : 1;
-    if (!confirm(`${tn(l)} forfeits (didn't show up / left / stopped without an accepted excuse).\n\nRecorded as a 3-6 loss for ${tn(l)} and a win for ${tn(w)}. Points apply like any played match.\n\nSave?`)) return;
-    s1 = l === 1 ? 3 : 6; s2 = l === 1 ? 6 : 3;
-    extra = { forfeit: l };
-  } else {
-    const w = mode === "wo1" ? 1 : 2;
-    if (!confirm(`Excused walkover: ${tn(w)} wins without a real match (the other team has an excuse you accept, e.g. injury).\n\nIn the standings and the bracket it counts as a 6-0 win, but NO points are given or taken for anyone.\n\nSave?`)) return;
-    s1 = w === 1 ? 6 : 0; s2 = w === 1 ? 0 : 6;
-    extra = { kind: "walkover" };
-  }
-
-  const updated = rs.fixtures.map((x) => (x.id === fxId ? { ...x, score1: s1, score2: s2, done: true, kind: extra.kind ?? null, forfeit: extra.forfeit ?? null } : x));
-  const br = deriveBracket(updated, rs.tournament.bracketOverrides || {});
-  if (br.staleIds.length && !rsConfirmStale(br.staleIds)) return;
-
-  await rsRun(async () => {
-    try {
-      await saveFixtureScore(rs.tid, fxId, s1, s2, extra);
-      if (br.staleIds.length) await deleteFixtures(rs.tid, br.staleIds);
-      await loadResults(rs.tid);
-      rsOk(extra.kind === "walkover" ? "Excused walkover saved — no points for this match." : "Forfeit saved.");
     } catch (err) {
       console.error(err);
       rsErr("Something went wrong saving that result. Try again.");
@@ -3664,7 +3384,7 @@ async function rsPreview() {
             <td style="color:${d >= 0 ? "var(--live)" : "var(--danger)"}; font-family:var(--font-mono); font-weight:700;">${d >= 0 ? "+" : ""}${d.toFixed(1)}</td>
             <td>${p.after.matchesPlayed - p.before.matchesPlayed}</td></tr>`;
         }).join("");
-      out.innerHTML = `<p class="sub" style="margin-bottom:6px;">Preview: ${calc.players.length} players, ${calc.matches.length} matches${calc.walkovers ? ` (${calc.walkovers} walkover${calc.walkovers > 1 ? "s" : ""} give no points)` : ""}. Nothing has been saved yet.</p>
+      out.innerHTML = `<p class="sub" style="margin-bottom:6px;">Preview: ${calc.players.length} players, ${calc.matches.length} matches. Nothing has been saved yet.</p>
         <table class="players"><thead><tr><th>Player</th><th>Points</th><th>Change</th><th>Matches</th></tr></thead><tbody>${rows}</tbody></table>
         <button class="btn btn-primary" id="rs-apply-btn" type="button" style="margin-top:14px;">Confirm &amp; add points to all ${calc.players.length} players</button>`;
     } catch (err) {
