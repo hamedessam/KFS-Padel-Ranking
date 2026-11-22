@@ -267,8 +267,9 @@ export function deriveSemiAndBye(koFixtures, overrides = {}) {
   if (koFixtures.length !== 3 || !koFixtures.every((f) => f.done)) return null;
   const info = koFixtures.map((f) => ({
     ...teamFromSide(f, winnerSide(f)),
-    margin: Math.abs(f.score1 - f.score2),
-    gamesWon: Math.max(f.score1, f.score2)
+    // a walkover (nobody really played) can't be the "best result" that earns the bye
+    margin: f.kind === "walkover" ? 0 : Math.abs(f.score1 - f.score2),
+    gamesWon: f.kind === "walkover" ? 0 : Math.max(f.score1, f.score2)
   }));
   const sorted = [...info].sort((a, b) => b.margin - a.margin || b.gamesWon - a.gamesWon);
   const top = sorted[0];
@@ -352,8 +353,9 @@ function deriveQuarterFinals(standings, overrides = {}) {
   }));
 }
 
-// Semi-finals: winner QF1 v winner QF4, winner QF2 v winner QF3. Final: the two
-// semi winners. Third place (optional, order 26): the two semi losers.
+// Semi-finals: winner QF1 v winner QF4, winner QF2 v winner QF3. Third place (order 25, played
+// BEFORE the final, part of the tournament by default but removable if it can't be played):
+// the two semi losers. Final (order 26): the two semi winners.
 function deriveBracket8(fixtures, overrides, standings) {
   const byId = new Map(fixtures.map((f) => [f.id, f]));
   const existingQf = ["qf-1", "qf-2", "qf-3", "qf-4"].map((id) => byId.get(id)).filter(Boolean);
@@ -398,8 +400,8 @@ function deriveBracket8(fixtures, overrides, standings) {
     } else {
       const s1 = byId.get("sf-1"), s2 = byId.get("sf-2");
       if (s1.done && s2.done) {
-        expFinal = makeFixture({ id: "final", stage: "final", order: 25, label: "Final", a: teamFromSide(s1, winnerSide(s1)), b: teamFromSide(s2, winnerSide(s2)) });
-        expThird = makeFixture({ id: "third", stage: "third", order: 26, label: "Third place", a: teamFromSide(s1, loserSide(s1)), b: teamFromSide(s2, loserSide(s2)) });
+        expFinal = makeFixture({ id: "final", stage: "final", order: 26, label: "Final", a: teamFromSide(s1, winnerSide(s1)), b: teamFromSide(s2, winnerSide(s2)) });
+        expThird = makeFixture({ id: "third", stage: "third", order: 25, label: "Third place", a: teamFromSide(s1, loserSide(s1)), b: teamFromSide(s2, loserSide(s2)) });
       }
       finalValid = !!expFinal && !!exFinal && samePair(expFinal, exFinal);
       thirdValid = !!expThird && !!exThird && samePair(expThird, exThird);
@@ -413,7 +415,7 @@ function deriveBracket8(fixtures, overrides, standings) {
   let next = null;
   if (existingQf.length === 0 && expectedQf) next = { stage: "qf", fixtures: expectedQf };
   else if (qfValid && expSf && !sfBad && expSf.some((e) => !byId.has(e.id))) next = { stage: "sf", fixtures: expSf.filter((e) => !byId.has(e.id)) };
-  else if (semisValid && expFinal && !exFinal) next = { stage: "final", fixtures: [expFinal] };
+  else if (semisValid && expFinal && !exFinal) next = { stage: "final", fixtures: exThird || !expThird ? [expFinal] : [expThird, expFinal] };
 
   const needs = [];
   GROUPS.forEach((g) => { if (standings[g].unresolved) needs.push({ type: "group", group: g, rows: standings[g].rows }); });
@@ -535,10 +537,15 @@ export function computeTournamentPoints(fixtures, playersById) {
   });
   const ids = fixturePlayerIds(ordered);
   if (ids.length !== 24) errors.push(`Expected 24 different players but found ${ids.length}.`);
+  // Walkovers (a team didn't play) count in the standings / bracket as a 6-0 win but give
+  // NO points and no match to anyone. Players who only appear in walkovers get nothing.
+  const countedFixtures = ordered.filter((f) => f.kind !== "walkover");
+  const playedIds = new Set(fixturePlayerIds(countedFixtures));
   const state = new Map();
   ids.forEach((id) => {
     const p = playersById.get(id);
     if (!p) { errors.push(`A player in this tournament no longer exists (${id}).`); return; }
+    if (!playedIds.has(id)) return;
     if (!isRanked(p)) { errors.push(`${p.name || id} has no rank yet — give them a rank first.`); return; }
     state.set(id, {
       id, name: p.name || "—",
@@ -549,7 +556,7 @@ export function computeTournamentPoints(fixtures, playersById) {
   if (errors.length) return { ok: false, errors };
 
   const history = [];
-  for (const f of ordered) {
+  for (const f of countedFixtures) {
     const toPlayer = (id) => { const s = state.get(id); return { id: s.id, ratingPoints: s.rating, matchesPlayed: s.matches }; };
     const results = computeMatchPointChanges(f.team1Players.map(toPlayer), f.team2Players.map(toPlayer), f.score1, f.score2);
     results.forEach((r) => {
@@ -563,7 +570,7 @@ export function computeTournamentPoints(fixtures, playersById) {
     id: s.id, name: s.name, before: s.start,
     after: { rating: s.rating, matchesPlayed: s.matches, wins: s.wins, losses: s.losses }
   }));
-  return { ok: true, errors: [], players, history, matches: ordered };
+  return { ok: true, errors: [], players, history, matches: countedFixtures, walkovers: ordered.length - countedFixtures.length };
 }
 
 // -------------------------------------------------------- Firestore helpers
@@ -583,8 +590,13 @@ export async function createFixtures(tid, fixtures) {
   await batch.commit();
 }
 
-export async function saveFixtureScore(tid, fixtureId, score1, score2) {
-  await updateDoc(doc(db, "tournaments", tid, "fixtures", fixtureId), { score1, score2, done: true });
+// extra.kind = "walkover" (an excused walkover: no points) | null ;
+// extra.forfeit = 1 | 2 (that team forfeited: recorded as a 3-6 loss, points DO apply) | null.
+// A normal save resets all of them, so editing a result back to a normal one works.
+export async function saveFixtureScore(tid, fixtureId, score1, score2, extra = {}) {
+  await updateDoc(doc(db, "tournaments", tid, "fixtures", fixtureId), {
+    score1, score2, done: true, kind: extra.kind ?? null, forfeit: extra.forfeit ?? null, retired: null
+  });
 }
 
 export async function deleteFixtures(tid, ids) {
