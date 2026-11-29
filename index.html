@@ -157,6 +157,7 @@
           <span data-i18n="home_your_rank">Your leaderboard rank</span>
           <span><strong id="hm-rank-value">—</strong><span class="rank-trend hidden" id="hm-rank-trend"></span></span>
         </div>
+        <div class="msg info" id="hm-inactive-note" style="margin-top:10px;"></div>
 
         <div class="section-head">
           <h2 data-i18n="home_tournaments_title">Tournaments</h2>
@@ -179,6 +180,13 @@
       <div class="panel hidden" id="tab-tournaments">
         <h1 data-i18n="tournaments_title">Tournaments</h1>
         <p class="sub" data-i18n="tournaments_sub">Browse past results and register for what's coming up.</p>
+
+        <button class="rules-entry hidden" id="rules-entry" type="button">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0; color:var(--ball);"><path d="M6 3h9l4 4v14H6z"></path><path d="M14 3v5h5"></path><path d="M9 13h7M9 17h7"></path></svg>
+          <span class="rules-entry-title" data-i18n="rules_title">Tournament rules</span>
+          <span class="rules-new-pill hidden" id="rules-entry-new" data-i18n="rules_new">New</span>
+          <span class="rules-entry-chev">›</span>
+        </button>
 
         <div class="subtab-bar">
           <button class="subtab-btn active" data-subtab="list" type="button">
@@ -483,6 +491,15 @@
           <span data-i18n="profile_member_since">Member since</span>
           <strong id="pv-member-since">—</strong>
         </div>
+      </div>
+    </div>
+
+    <!-- ===================== TOURNAMENT RULES VIEW ===================== -->
+    <div class="hidden" id="view-rules">
+      <div class="panel">
+        <h1 data-i18n="rules_title">Tournament rules</h1>
+        <p class="sub"><span data-i18n="rules_updated">Last updated</span>: <span id="rules-updated">—</span></p>
+        <div id="rules-body" dir="rtl"></div>
       </div>
     </div>
 

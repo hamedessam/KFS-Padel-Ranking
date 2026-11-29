@@ -1158,10 +1158,12 @@ function renderBalance() {
   const boxes = o.groups.map((g, gi) => `<div style="background:var(--panel); border:1px solid var(--border); border-radius:var(--radius-sm); padding:10px 14px; margin-bottom:8px;">
     <div style="display:flex; justify-content:space-between; font-weight:700; font-size:13.5px; margin-bottom:2px;"><span>Group ${gi + 1}</span><span style="font-family:var(--font-mono); color:var(--ball);">${o.totals[gi]}</span></div>
     ${g.map(teamLine).join("")}
-    <div style="font-size:11px; color:var(--text-soft); margin-top:4px;">Strongest vs weakest team in this group: ${o.spreads[gi]} pts</div></div>`).join("");
+    <div style="font-size:11px; color:var(--text-soft); margin-top:4px;">Players: ${RANK_FAMILIES.filter((f) => o.mixes[gi][f]).map((f) => `${o.mixes[gi][f]} ${f.charAt(0).toUpperCase() + f.slice(1)}`).join(" · ")}</div>
+    <div style="font-size:11px; color:var(--text-soft); margin-top:2px;">Strongest vs weakest team in this group: ${o.spreads[gi]} pts</div></div>`).join("");
   $("tm-balance-out").innerHTML = `<div class="msg info show">
       <strong>Option ${bal.i + 1} of ${bal.options.length}</strong><br>
-      Gap between the strongest and weakest group: <strong>${o.gap}</strong> pts (the smallest possible is ${bal.bestGap}).
+      Ranks are spread across the groups as evenly as possible (the mix of players is shown under each group).<br>
+      Gap between the strongest and weakest group: <strong>${o.gap}</strong> pts (the smallest possible with this rank mix is ${bal.bestGap}).
       Biggest difference between two teams of the same group: ${o.maxSpread} pts.
     </div>${boxes}
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">

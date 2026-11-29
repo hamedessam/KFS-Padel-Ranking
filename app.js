@@ -65,6 +65,9 @@ let playerOverlayOpen = false;
 let viewedPlayer = null;
 let playerOverlayScroll = 0;
 const pvFormCache = new Map();
+const viewRules = $("view-rules");
+let rulesOverlayOpen = false;
+let rulesOverlayScroll = 0;
 
 let currentPlayer = null; // { id, ...data }
 let lastTabBeforeSettings = "home";
@@ -205,6 +208,11 @@ function renderProfile(player) {
   $("login-lang-btn").classList.add("hidden");
   switchTab("home");
   loadHome();
+  // padelx.me/#rules (the link in the WhatsApp messages) opens the rules page after sign-in
+  if (location.hash === "#rules") {
+    history.replaceState(null, "", location.pathname + location.search);
+    openRulesView();
+  }
 }
 
 // ---------------- badges ----------------
@@ -234,6 +242,8 @@ function showLogin() {
   viewPlayer.classList.add("hidden");
   playerOverlayOpen = false;
   viewedPlayer = null;
+  viewRules.classList.add("hidden");
+  rulesOverlayOpen = false;
   viewApp.classList.add("hidden");
   viewSettings.classList.add("hidden");
   tabbar.classList.add("hidden");
@@ -261,6 +271,10 @@ settingsBackBtn.addEventListener("click", () => {
   }
   if (playerOverlayOpen) {
     closePlayerView();
+    return;
+  }
+  if (rulesOverlayOpen) {
+    closeRulesView();
     return;
   }
   viewSettings.classList.add("hidden");
@@ -441,6 +455,140 @@ function closePlayerView() {
   });
 });
 
+// ---------------- tournament rules page ----------------
+// One document, config/tournamentRules, written by the admin (Rules tab). Players only read it.
+// Rule numbers run through the whole page so a rule can be quoted as "rule 12". A rule is "new"
+// for a player when it was published/changed after the newest rule they had seen when they last
+// opened the page (a number saved on this device — no clock comparison between devices).
+const RULES_SEEN_KEY = "padelx_rules_seen";
+let rulesData = null;
+let rulesLoadedAt = 0;
+
+async function loadRules(force = false) {
+  if (rulesData && !force && Date.now() - rulesLoadedAt < 300000) return rulesData;
+  const snap = await getDoc(doc(db, "config", "tournamentRules"));
+  const d = snap.exists() ? (snap.data() || {}) : {};
+  rulesData = { sections: Array.isArray(d.sections) ? d.sections : [] };
+  rulesLoadedAt = Date.now();
+  return rulesData;
+}
+
+const rulesStamp = (r) => Math.max(Number(r.updatedAt) || 0, Number(r.createdAt) || 0);
+const rulesAll = (d) => d.sections.flatMap((s) => Array.isArray(s.rules) ? s.rules : []);
+
+function newRulesCount(d) {
+  const seen = Number(localStorage.getItem(RULES_SEEN_KEY)) || 0;
+  return rulesAll(d).filter((r) => rulesStamp(r) > seen).length;
+}
+
+// Shows the "Tournament rules" button on the Tournaments tab (only when rules exist) and its "New" mark.
+async function refreshRulesEntry() {
+  try {
+    const d = await loadRules();
+    $("rules-entry").classList.toggle("hidden", rulesAll(d).length === 0);
+    $("rules-entry-new").classList.toggle("hidden", newRulesCount(d) === 0);
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function renderRules() {
+  const body = $("rules-body");
+  body.innerHTML = "";
+  const sections = ((rulesData && rulesData.sections) || []).filter((s) => Array.isArray(s.rules) && s.rules.length > 0);
+  if (sections.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "tourney-empty";
+    empty.textContent = t("rules_empty");
+    body.appendChild(empty);
+    $("rules-updated").textContent = "—";
+    return;
+  }
+  const recent = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  let n = 0;
+  let latest = 0;
+  sections.forEach((sec) => {
+    const h = document.createElement("h2");
+    h.className = "rules-section-title";
+    h.textContent = sec.title || "";
+    body.appendChild(h);
+    sec.rules.forEach((r) => {
+      n++;
+      const stamp = rulesStamp(r);
+      latest = Math.max(latest, stamp);
+      const hasBody = !!(r.body && String(r.body).trim());
+      const item = document.createElement(hasBody ? "details" : "div");
+      item.className = "rule" + (hasBody ? "" : " static");
+      const head = document.createElement(hasBody ? "summary" : "div");
+      head.className = "rule-head";
+      const num = document.createElement("span");
+      num.className = "rule-num";
+      num.textContent = n;
+      const title = document.createElement("span");
+      title.className = "rule-title";
+      title.textContent = r.title || "";
+      head.append(num, title);
+      if (stamp > recent) {
+        const pill = document.createElement("span");
+        pill.className = "rules-new-pill";
+        pill.textContent = t("rules_new");
+        head.appendChild(pill);
+      }
+      if (hasBody) {
+        const chev = document.createElement("span");
+        chev.className = "rule-chev";
+        chev.textContent = "▾";
+        head.appendChild(chev);
+      }
+      item.appendChild(head);
+      if (hasBody) {
+        const det = document.createElement("div");
+        det.className = "rule-body";
+        det.textContent = r.body;
+        item.appendChild(det);
+      }
+      body.appendChild(item);
+    });
+  });
+  $("rules-updated").textContent = latest
+    ? new Date(latest).toLocaleDateString(getLang() === "ar" ? "ar-EG" : "en-US", { day: "numeric", month: "short", year: "numeric" })
+    : "—";
+}
+
+async function openRulesView() {
+  try {
+    const d = await loadRules();
+    const scroller = document.querySelector(".content-scroll");
+    rulesOverlayScroll = scroller.scrollTop;
+    viewApp.classList.add("hidden");
+    tabbar.classList.add("hidden");
+    settingsBtn.classList.add("hidden");
+    settingsBackBtn.classList.remove("hidden");
+    viewRules.classList.remove("hidden");
+    rulesOverlayOpen = true;
+    scroller.scrollTop = 0;
+    renderRules();
+    // remember the newest rule seen, so only later changes show as "New" next time
+    const newest = Math.max(0, ...rulesAll(d).map(rulesStamp));
+    if (newest > 0) localStorage.setItem(RULES_SEEN_KEY, String(newest));
+    $("rules-entry-new").classList.add("hidden");
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function closeRulesView() {
+  viewRules.classList.add("hidden");
+  viewApp.classList.remove("hidden");
+  tabbar.classList.remove("hidden");
+  settingsBtn.classList.remove("hidden");
+  settingsBackBtn.classList.add("hidden");
+  rulesOverlayOpen = false;
+  document.querySelector(".content-scroll").scrollTop = rulesOverlayScroll;
+}
+
+$("rules-entry").addEventListener("click", openRulesView);
+
 function updateLangButtons() {
   const lang = getLang();
   $("lang-ar-btn").classList.toggle("active", lang === "ar");
@@ -462,6 +610,7 @@ function switchLanguage(lang) {
     refreshProfileDisplay(currentPlayer);
     loadHome(); // safe: only updates Home tab content, no view/tab navigation
     if (playerOverlayOpen && viewedPlayer) renderPlayerView(viewedPlayer);
+    if (rulesOverlayOpen) renderRules();
   }
 }
 
@@ -544,7 +693,7 @@ function switchTab(target) {
     panel.classList.toggle("hidden", key !== target);
   });
   if (target === "leaderboard") loadLeaderboard();
-  if (target === "tournaments") loadTournamentsTab();
+  if (target === "tournaments") { loadTournamentsTab(); refreshRulesEntry(); }
   if (target === "marketplace") loadMarketTab();
 }
 

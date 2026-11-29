@@ -1557,3 +1557,34 @@ table.players tr:last-child td { border-bottom: none; }
   padding: 6px 10px; font-family: var(--font-display); font-weight: 700; font-size: 11.5px;
 }
 .badge-pill.inactive { background: rgba(245,243,234,.08); color: var(--text-soft); border: 1px solid var(--border); }
+
+
+/* ==========================================================================
+   Tournament rules page (opened from the Tournaments tab, or via padelx.me/#rules)
+   ========================================================================== */
+.rules-entry {
+  width: 100%; display: flex; align-items: center; gap: 10px;
+  background: var(--panel); border: 1.5px solid var(--border); border-radius: var(--radius-sm);
+  padding: 13px 14px; margin-bottom: 14px; cursor: pointer; color: var(--text); text-align: start;
+}
+.rules-entry-title { flex: 1; font-family: var(--font-display); font-weight: 800; font-size: 14px; }
+.rules-entry-chev { color: var(--ball); font-size: 20px; line-height: 1; }
+[dir="rtl"] .rules-entry-chev { transform: scaleX(-1); }
+.rules-new-pill {
+  background: var(--ball); color: #0a1615; font-family: var(--font-display);
+  font-size: 10.5px; font-weight: 800; padding: 2px 9px; border-radius: 20px; flex-shrink: 0;
+}
+.rules-section-title { font-family: var(--font-display); font-weight: 800; font-size: 15px; margin: 24px 0 10px; color: var(--ball); }
+.rules-section-title:first-child { margin-top: 6px; }
+.rule { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-sm); margin-bottom: 8px; }
+.rule-head { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; list-style: none; }
+details.rule > summary.rule-head { cursor: pointer; }
+details.rule > summary.rule-head::-webkit-details-marker { display: none; }
+.rule-num { font-family: var(--font-mono); font-size: 12px; color: var(--text-soft); flex-shrink: 0; padding-top: 3px; min-width: 22px; }
+.rule-title { flex: 1; font-size: 14px; font-weight: 700; line-height: 1.7; }
+.rule-chev { color: var(--text-soft); flex-shrink: 0; font-size: 11px; padding-top: 5px; transition: transform .15s ease; }
+details.rule[open] .rule-chev { transform: rotate(180deg); }
+.rule-body {
+  padding-block: 0 14px; padding-inline-start: 46px; padding-inline-end: 14px;
+  font-size: 13px; line-height: 1.9; color: var(--text-soft); white-space: pre-line;
+}
