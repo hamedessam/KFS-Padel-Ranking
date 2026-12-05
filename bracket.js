@@ -14,7 +14,7 @@ import {
   db, collection, doc, getDoc, getDocs, updateDoc, query, where,
   runTransaction, writeBatch, serverTimestamp, Timestamp
 } from "./firebase-config.js";
-import { computeMatchPointChanges, isRanked } from "./utils.js";
+import { computeMatchPointChanges, isRanked, tierFromPoints } from "./utils.js";
 
 const GROUPS = [1, 2, 3];
 const EXPECTED_FIXTURES = { group: 18, ko: 3, semi: 1, final: 1 };
@@ -73,6 +73,11 @@ export function checkReadiness(teams, playersById) {
 //  1. every way of splitting the 12 teams is tried (only 5775 of them);
 //  2. the groups must be as equal as possible (gap between the strongest and weakest
 //     group total, with a small tolerance);
+//  0. FIRST the ranks must be spread evenly: every player is counted by his own rank
+//     (so a Bronze + Silver team or a Gold + Diamond team counts as one of each), and for
+//     every rank the number of players per group may differ as little as possible. This stops
+//     e.g. one Bronze team from landing with three Gold teams when the other groups could
+//     have had a fairer mix. Only the groupings with the best mix go on to steps 1-3.
 //  3. among those, the grouping whose WORST group has the smallest difference between
 //     its strongest and weakest team wins (then the smallest total of differences between
 //     teams of the same group). This stops one group from collecting the two strongest AND
@@ -84,15 +89,18 @@ export function teamStrength(team, playersById) {
   return a.ratingPoints + b.ratingPoints;
 }
 
-export function balanceGroups(teams, playersById, limit = 6) {
+// priority "mix" (default): even rank mix first, then equal totals. priority "total": equal totals first
+// (the rank mix is still reported, but not enforced).
+export function balanceGroups(teams, playersById, limit = 6, priority = "mix") {
   const errors = [];
   if (teams.length !== 12) errors.push(`The tournament needs exactly 12 teams (found ${teams.length}).`);
   const items = [];
+  const fam = (id) => tierFromPoints(playersById.get(id).ratingPoints).split("_")[0];
   teams.forEach((tm) => {
     if (!tm.player1Id || !tm.player2Id) { errors.push(`Team ${tm.teamNumber} doesn't have 2 players yet.`); return; }
     const s = teamStrength(tm, playersById);
     if (s === null) { errors.push(`Team ${tm.teamNumber} has a player with no rank yet (or a player that no longer exists).`); return; }
-    items.push({ teamId: tm.id, teamNumber: tm.teamNumber, strength: s, players: [tm.player1Id, tm.player2Id] });
+    items.push({ teamId: tm.id, teamNumber: tm.teamNumber, strength: s, players: [tm.player1Id, tm.player2Id], fams: [fam(tm.player1Id), fam(tm.player2Id)] });
   });
   if (errors.length) return { ok: false, errors };
   items.sort((a, b) => a.teamNumber - b.teamNumber);
@@ -107,6 +115,7 @@ export function balanceGroups(teams, playersById, limit = 6) {
     return res;
   };
   const idx = items.map((_, i) => i);
+  const famList = [...new Set(items.flatMap((it) => it.fams))];
   const all = [];
   for (const a of combos(idx.slice(1), 3)) {
     const gA = [0, ...a];
@@ -122,21 +131,33 @@ export function balanceGroups(teams, playersById, limit = 6) {
         for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) t += Math.abs(items[g[x]].strength - items[g[y]].strength);
         return s + t;
       }, 0);
-      all.push({ groups, totals, spreads, pairSum, maxSpread: Math.max(...spreads), gap: Math.max(...totals) - Math.min(...totals), within: spreads.reduce((s, x) => s + x, 0) });
+      // players per rank in each group, and how uneven that is (0 = perfectly even)
+      const mixes = groups.map((g) => {
+        const m = {};
+        g.forEach((i) => items[i].fams.forEach((f) => { m[f] = (m[f] || 0) + 1; }));
+        return m;
+      });
+      const imbalance = famList.reduce((sum, f) => {
+        const c = mixes.map((m) => m[f] || 0);
+        return sum + (Math.max(...c) - Math.min(...c));
+      }, 0);
+      all.push({ groups, totals, spreads, pairSum, mixes, imbalance, maxSpread: Math.max(...spreads), gap: Math.max(...totals) - Math.min(...totals), within: spreads.reduce((s, x) => s + x, 0) });
     }
   }
-  const bestGap = Math.min(...all.map((o) => o.gap));
+  const bestImbalance = Math.min(...all.map((o) => o.imbalance));
+  const pool = priority === "total" ? all : all.filter((o) => o.imbalance === bestImbalance); // "mix": only the fairest rank mixes continue
+  const bestGap = Math.min(...pool.map((o) => o.gap));
   const avgTotal = all[0].totals.reduce((s, x) => s + x, 0) / 3;
   const tolerance = Math.max(30, avgTotal * 0.005);
-  const options = all
+  const options = pool
     .filter((o) => o.gap <= bestGap + tolerance)
     .sort((x, y) => x.maxSpread - y.maxSpread || x.pairSum - y.pairSum || x.gap - y.gap)
     .slice(0, limit)
     .map((o) => ({
       groups: o.groups.map((g) => g.map((i) => items[i])), // [[team,...] x3], group number = position + 1
-      totals: o.totals, spreads: o.spreads, gap: o.gap, within: o.within, maxSpread: o.maxSpread, pairSum: o.pairSum
+      totals: o.totals, spreads: o.spreads, gap: o.gap, within: o.within, maxSpread: o.maxSpread, pairSum: o.pairSum, mixes: o.mixes, imbalance: o.imbalance
     }));
-  return { ok: true, errors: [], options, bestGap, tolerance, checked: all.length };
+  return { ok: true, errors: [], options, bestGap, bestImbalance, tolerance, checked: all.length, mixPool: pool.length, priority };
 }
 
 // -------------------------------------------------------- group fixtures

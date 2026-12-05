@@ -3,7 +3,7 @@ import {
   query, orderBy, where, runTransaction, writeBatch, increment, arrayUnion, serverTimestamp,
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged
 } from "./firebase-config.js";
-import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily } from "./utils.js";
+import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily, rankEmblemSvg } from "./utils.js";
 import { fetchTeams, assignToSlot, unregisterPlayer, setTeamGroup, setTeamGroups } from "./teams.js";
 import {
   checkReadiness, generateGroupFixtures, deriveBracket, computeTournamentPoints, fixturePlayerIds, balanceGroups,
@@ -1119,9 +1119,225 @@ function setupAdminPickers(container, candidates, onPick) {
   });
 }
 
+// ---------------- Groups image (for Instagram / WhatsApp) ----------------
+// Draws the saved groups as a 1080x1350 picture in the Padel X look: each team with both
+// players' names and their rank, and the rank mix of every group, so everybody can see who
+// they will be playing against. Made in the browser (canvas) — nothing is uploaded anywhere.
+const RANK_COLORS = { bronze: "#b98a5a", silver: "#b9c2c8", gold: "#e3b74e", diamond: "#7fd6f5", elite: "#b98cff" };
+
+function groupsImageData(tournament, groupedTeams, playersById) {
+  const famOf = (p) => (isRanked(p) ? playerRankFamily(p) : null);
+  return {
+    name: tournament.name || "",
+    meta: [tournament.dateLabel, tournament.location].filter(Boolean).join("  ·  "),
+    groups: groupedTeams.map((g) => g.map((tm) => ({
+      teamNumber: tm.teamNumber,
+      players: [tm.player1Id, tm.player2Id].map((id) => {
+        const p = playersById.get(id);
+        if (!p) return { name: "—", family: null, tier: "" };
+        return { name: p.name || "—", family: famOf(p), tier: isRanked(p) ? tierLabel(tierFromPoints(p.ratingPoints)) : "No rank" };
+      })
+    })))
+  };
+}
+
+function svgToImage(svg) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  });
+}
+
+async function drawGroupsImage(canvas, data) {
+  if (typeof document !== "undefined" && document.fonts && document.fonts.load) {
+    await Promise.all(["900 40px Cairo", "700 24px Cairo", "600 24px Cairo", "700 22px 'Space Mono'"].map((f) => document.fonts.load(f).catch(() => null)));
+  }
+  const W = 1080, H = 1350;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const LIME = "#c9f24c", TEXT = "#f5f3ea", SOFT = "rgba(245,243,234,0.58)", FAINT = "rgba(245,243,234,0.38)";
+  const round = (x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  };
+  const fit = (text, maxW) => {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let s = text;
+    while (s.length > 1 && ctx.measureText(s + "…").width > maxW) s = s.slice(0, -1);
+    return s.trimEnd() + "…";
+  };
+  const cap = (f) => f.charAt(0).toUpperCase() + f.slice(1);
+
+  // background: black with a soft lime glow at the top and a faint court outline
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, -60, 40, W / 2, -60, 780);
+  glow.addColorStop(0, "rgba(201,242,76,0.17)");
+  glow.addColorStop(1, "rgba(201,242,76,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(245,243,234,0.07)";
+  ctx.lineWidth = 2;
+  round(22, 22, W - 44, H - 44, 38);
+  ctx.stroke();
+
+  // header
+  ctx.direction = "ltr";
+  ctx.textAlign = "left";
+  ctx.font = "900 58px Cairo, sans-serif";
+  ctx.fillStyle = TEXT;
+  ctx.fillText("PADEL", 64, 114);
+  const pw = ctx.measureText("PADEL").width;
+  ctx.fillStyle = LIME;
+  ctx.fillText("X", 64 + pw + 4, 114);
+  ctx.textAlign = "right";
+  ctx.font = "700 24px 'Space Mono', monospace";
+  ctx.fillStyle = LIME;
+  ctx.fillText("GROUP DRAW", W - 64, 100);
+  ctx.textAlign = "left";
+  let size = 52;
+  ctx.font = `900 ${size}px Cairo, sans-serif`;
+  while (size > 30 && ctx.measureText(data.name).width > W - 128) { size -= 2; ctx.font = `900 ${size}px Cairo, sans-serif`; }
+  ctx.fillStyle = TEXT;
+  ctx.fillText(data.name, 64, 196);
+  if (data.meta) {
+    ctx.font = "600 26px Cairo, sans-serif";
+    ctx.fillStyle = SOFT;
+    ctx.fillText(fit(data.meta, W - 128), 64, 238);
+  }
+
+  // rank emblems (small, flat) — reused from the app so the colours match everywhere
+  const emblem = {};
+  for (const f of RANK_FAMILIES) emblem[f] = await svgToImage(rankEmblemSvg(f, "", 26));
+
+  // the three group cards
+  const X = 48, CW = W - 96, CH = 316, GAP = 18, TOP = 276;
+  for (let gi = 0; gi < data.groups.length; gi++) {
+    const teams = data.groups[gi];
+    const y = TOP + gi * (CH + GAP);
+    ctx.fillStyle = "#141414";
+    round(X, y, CW, CH, 28);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(245,243,234,0.09)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.font = "700 26px 'Space Mono', monospace";
+    ctx.fillStyle = LIME;
+    ctx.fillText(`GROUP ${gi + 1}`, X + 30, y + 46);
+
+    // rank mix of the group (players per rank), right-aligned in the header
+    const counts = {};
+    teams.forEach((tm) => tm.players.forEach((p) => { if (p.family) counts[p.family] = (counts[p.family] || 0) + 1; }));
+    ctx.font = "600 20px Cairo, sans-serif";
+    let rx = X + CW - 30;
+    [...RANK_FAMILIES].reverse().forEach((f) => {
+      if (!counts[f]) return;
+      const label = `${counts[f]} ${cap(f)}`;
+      const tw = ctx.measureText(label).width;
+      ctx.textAlign = "right";
+      ctx.fillStyle = RANK_COLORS[f];
+      ctx.fillText(label, rx, y + 44);
+      ctx.beginPath();
+      ctx.arc(rx - tw - 14, y + 37, 6, 0, Math.PI * 2);
+      ctx.fill();
+      rx -= tw + 14 + 6 + 20;
+    });
+
+    // team rows
+    const top = y + 70;
+    const rowH = Math.min(60, (CH - 70 - 14) / Math.max(teams.length, 1));
+    teams.forEach((tm, ti) => {
+      const ry = top + ti * rowH;
+      if (ti > 0) {
+        ctx.strokeStyle = "rgba(245,243,234,0.07)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(X + 28, ry - 3);
+        ctx.lineTo(X + CW - 28, ry - 3);
+        ctx.stroke();
+      }
+      ctx.textAlign = "left";
+      ctx.font = "700 20px 'Space Mono', monospace";
+      ctx.fillStyle = FAINT;
+      ctx.fillText(`T${tm.teamNumber}`, X + 30, ry + rowH / 2 + 7);
+      tm.players.forEach((p, pi) => {
+        const px = X + 100 + pi * 450;
+        if (p.family) ctx.drawImage(emblem[p.family], px, ry + rowH / 2 - 15, 23, 26);
+        const tx = px + 40;
+        ctx.textAlign = "left";
+        ctx.font = "700 26px Cairo, sans-serif";
+        ctx.fillStyle = TEXT;
+        ctx.fillText(fit(p.name, 340), tx, ry + rowH / 2 - 5);
+        ctx.font = "600 18px Cairo, sans-serif";
+        ctx.fillStyle = p.family ? RANK_COLORS[p.family] : FAINT;
+        ctx.fillText(p.tier, tx, ry + rowH / 2 + 21);
+      });
+    });
+  }
+
+  // footer
+  ctx.textAlign = "center";
+  ctx.font = "700 24px 'Space Mono', monospace";
+  ctx.fillStyle = SOFT;
+  ctx.fillText("padelx.me", W / 2, H - 34);
+  return canvas;
+}
+
+async function makeGroupsImage(tid) {
+  const out = $("tm-image-out");
+  out.innerHTML = '<span class="spinner"></span> Creating the image...';
+  try {
+    const [tSnap, teams] = await Promise.all([getDoc(doc(db, "tournaments", tid)), fetchTeams(tid)]);
+    if (!tSnap.exists()) { out.innerHTML = ""; return; }
+    const used = teams.filter((tm) => tm.player1Id || tm.player2Id);
+    const grouped = [1, 2, 3].map((g) => used.filter((tm) => tm.group === g).sort((a, b) => a.teamNumber - b.teamNumber));
+    const noGroup = used.filter((tm) => ![1, 2, 3].includes(tm.group)).length;
+    if (noGroup > 0 || grouped.some((g) => g.length === 0)) {
+      out.innerHTML = `<div class="msg error show">Every team needs a group first (${noGroup} team(s) have none yet). Use Auto-balance groups, or the group menus in the grid below.</div>`;
+      return;
+    }
+    const players = await fetchPlayersByIds([...new Set(used.flatMap((tm) => [tm.player1Id, tm.player2Id].filter(Boolean)))]);
+    const data = groupsImageData(tSnap.data(), grouped, new Map(players.map((p) => [p.id, p])));
+    const canvas = document.createElement("canvas");
+    await drawGroupsImage(canvas, data);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const url = URL.createObjectURL(blob);
+    const fileName = `padel-x-groups-${new Date().toISOString().slice(0, 10)}.png`;
+    out.innerHTML = `<img src="${url}" alt="Groups" style="width:100%; max-width:440px; border-radius:14px; border:1px solid var(--border); display:block;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <a class="btn btn-primary btn-sm" href="${url}" download="${fileName}">Download image</a>
+        <button class="btn btn-ghost btn-sm" id="tm-image-share" type="button">Share…</button>
+      </div>
+      <div class="hint" style="margin-top:6px;">1080×1350 — made for an Instagram post, and fine to send on WhatsApp.</div>`;
+    $("tm-image-share").addEventListener("click", async () => {
+      const file = new File([blob], fileName, { type: "image/png" });
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: "Padel X groups" }); } catch (e) { /* cancelled */ }
+      } else {
+        showMsg($("tm-error"), "Sharing isn't available in this browser — use Download image.");
+      }
+    });
+  } catch (err) {
+    console.error(err);
+    out.innerHTML = '<div class="msg error show">Something went wrong creating the image. Try again.</div>';
+  }
+}
+
+$("tm-image-btn").addEventListener("click", () => { const tid = $("tm-tournament").value; if (tid) makeGroupsImage(tid); });
+
 // ---------------- Tournament Manager: auto-balance the groups ----------------
 // Preview first (several options to cycle through); only "Apply" writes anything.
-const bal = { tid: null, teams: [], names: new Map(), options: [], i: 0 };
+const bal = { tid: null, teams: [], names: new Map(), options: [], i: 0, playersById: new Map(), priority: "mix" };
 
 async function runBalance() {
   const tid = $("tm-tournament").value;
@@ -1137,12 +1353,12 @@ async function runBalance() {
     const used = teams.filter((tm) => tm.player1Id || tm.player2Id);
     const players = await fetchPlayersByIds([...new Set(used.flatMap((tm) => [tm.player1Id, tm.player2Id].filter(Boolean)))]);
     const playersById = new Map(players.map((p) => [p.id, p]));
-    const res = balanceGroups(used, playersById);
+    const res = balanceGroups(used, playersById, 6, "mix");
     if (!res.ok) {
       out.innerHTML = `<div class="msg error show" style="white-space:pre-line;">Can't balance the groups yet:\n${res.errors.map(escapeHtml).join("\n")}</div>`;
       return;
     }
-    Object.assign(bal, { tid, teams: used, names: new Map(players.map((p) => [p.id, p.name || "—"])), options: res.options, i: 0, bestGap: res.bestGap });
+    Object.assign(bal, { tid, teams: used, playersById, priority: "mix", names: new Map(players.map((p) => [p.id, p.name || "—"])), options: res.options, i: 0, bestGap: res.bestGap });
     renderBalance();
   } catch (err) {
     console.error(err);
@@ -1162,8 +1378,14 @@ function renderBalance() {
     <div style="font-size:11px; color:var(--text-soft); margin-top:2px;">Strongest vs weakest team in this group: ${o.spreads[gi]} pts</div></div>`).join("");
   $("tm-balance-out").innerHTML = `<div class="msg info show">
       <strong>Option ${bal.i + 1} of ${bal.options.length}</strong><br>
-      Ranks are spread across the groups as evenly as possible (the mix of players is shown under each group).<br>
-      Gap between the strongest and weakest group: <strong>${o.gap}</strong> pts (the smallest possible with this rank mix is ${bal.bestGap}).
+      ${bal.priority === "mix"
+        ? "Priority: an <strong>even rank mix</strong> in every group (players counted by their own rank), then equal totals."
+        : "Priority: <strong>equal total strength</strong>. The rank mix is shown under each group but not enforced."}<br>
+      Gap between the strongest and weakest group: <strong>${o.gap}</strong> pts (the smallest possible in this mode is ${bal.bestGap}).
+      <div style="display:flex; gap:6px; margin-top:8px;">
+        <button class="btn btn-sm ${bal.priority === "mix" ? "btn-primary" : "btn-ghost"}" data-bal-mode="mix" type="button">Even rank mix first</button>
+        <button class="btn btn-sm ${bal.priority === "total" ? "btn-primary" : "btn-ghost"}" data-bal-mode="total" type="button">Equal totals first</button>
+      </div>
       Biggest difference between two teams of the same group: ${o.maxSpread} pts.
     </div>${boxes}
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
@@ -1175,6 +1397,15 @@ function renderBalance() {
 
 $("tm-balance-btn").addEventListener("click", runBalance);
 $("tm-balance-out").addEventListener("click", async (e) => {
+  const modeBtn = e.target.closest("[data-bal-mode]");
+  if (modeBtn) {
+    if (modeBtn.dataset.balMode === bal.priority) return;
+    const res = balanceGroups(bal.teams, bal.playersById, 6, modeBtn.dataset.balMode);
+    if (!res.ok) return;
+    Object.assign(bal, { priority: modeBtn.dataset.balMode, options: res.options, i: 0, bestGap: res.bestGap });
+    renderBalance();
+    return;
+  }
   if (e.target.closest("[data-bal-next]")) { bal.i = (bal.i + 1) % bal.options.length; renderBalance(); return; }
   if (e.target.closest("[data-bal-cancel]")) { $("tm-balance-out").innerHTML = ""; return; }
   const apply = e.target.closest("[data-bal-apply]");
@@ -1185,14 +1416,15 @@ $("tm-balance-out").addEventListener("click", async (e) => {
     const o = bal.options[bal.i];
     const assignments = o.groups.flatMap((g, gi) => g.map((tm) => ({ teamId: tm.teamId, group: gi + 1 })));
     await setTeamGroups(bal.tid, assignments);
-    $("tm-balance-out").innerHTML = '<div class="msg success show">Groups saved. You can check them below, then go to the Results tab to generate the matches.</div>';
+    $("tm-balance-out").innerHTML = '<div class="msg success show">Groups saved. The image below is ready to post; check the groups in the grid, then go to the Results tab to generate the matches.</div>';
     loadTeamGrid(bal.tid);
+    makeGroupsImage(bal.tid);
   } catch (err) {
     console.error(err);
     $("tm-balance-out").innerHTML = '<div class="msg error show">Something went wrong, so nothing was changed. Try again.</div>';
   }
 });
-$("tm-tournament").addEventListener("change", () => { $("tm-balance-out").innerHTML = ""; });
+$("tm-tournament").addEventListener("change", () => { $("tm-balance-out").innerHTML = ""; $("tm-image-out").innerHTML = ""; });
 
 // =========================================================================
 // ---------------- Tournament rules (the page players read in the app) ----------------
