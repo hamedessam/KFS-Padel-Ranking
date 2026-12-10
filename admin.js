@@ -4,11 +4,11 @@ import {
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged
 } from "./firebase-config.js";
 import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily, rankEmblemSvg } from "./utils.js";
-import { fetchTeams, assignToSlot, unregisterPlayer, setTeamGroup, setTeamGroups } from "./teams.js";
+import { fetchTeams, assignToSlot, removeFromTeam, unregisterPlayer, setTeamGroup, setTeamGroups } from "./teams.js";
 import {
-  checkReadiness, generateGroupFixtures, deriveBracket, computeTournamentPoints, fixturePlayerIds, balanceGroups,
+  checkReadiness, generateGroupFixtures, deriveBracket, groupCountOf, computeTournamentPoints, fixturePlayerIds, balanceGroups,
   fetchFixtures, createFixtures, saveFixtureScore, deleteFixtures, saveOverrides,
-  applyTournamentPoints, verifyApplied, revertTournamentPoints, computeMatchListPoints, applyMatchList
+  applyTournamentPoints, verifyApplied, revertTournamentPoints
 } from "./bracket.js";
 
 const $ = (id) => document.getElementById(id);
@@ -189,7 +189,6 @@ function enterAdmin() {
   initStoreOrdersTab();
   initResultsTab();
   initRulesTab();
-  initImportTab();
 }
 
 // ---------------- admin tab switcher ----------------
@@ -860,9 +859,8 @@ async function loadTeamGrid(tournamentId) {
       .filter((p) => p.isActive !== false);
     const nameById = new Map(allPlayers.map((p) => [p.id, `${p.name || "—"} (${p.playerCode || "—"})`]));
 
-    const assignedIds = new Set();
-    teams.forEach((tm) => { if (tm.player1Id) assignedIds.add(tm.player1Id); if (tm.player2Id) assignedIds.add(tm.player2Id); });
-    const availablePlayers = allPlayers.filter((p) => !assignedIds.has(p.id));
+    // everyone is pickable; choosing someone who is already on a team asks for confirmation first
+    const availablePlayers = allPlayers;
 
     const teamByNumber = new Map(teams.map((tm) => [tm.teamNumber, tm]));
 
@@ -875,7 +873,7 @@ async function loadTeamGrid(tournamentId) {
           return `
             <div class="team-slot-player">
               <span class="team-slot-player-name">${escapeHtml(nameById.get(playerId) || "Unknown player")}</span>
-              <button class="team-slot-remove-btn" data-remove-player="${playerId}" data-tournament="${tournamentId}" title="Remove from this tournament — they'll need to register again if they want back in">×</button>
+              <button class="team-slot-remove-btn" data-remove-player="${playerId}" data-remove-team="${team ? team.id : ""}" data-tournament="${tournamentId}" title="Remove from this tournament — they'll need to register again if they want back in">×</button>
             </div>`;
         }
         return `
@@ -893,7 +891,7 @@ async function loadTeamGrid(tournamentId) {
           </div>`;
       };
 
-      const groupOptions = [1, 2, 3].map((g) =>
+      const groupOptions = Array.from({ length: groupCountOf(totalTeams) }, (_, i) => i + 1).map((g) =>
         `<option value="${g}" ${team?.group === g ? "selected" : ""}>Group ${g}</option>`
       ).join("");
       const groupSelect = team
@@ -965,7 +963,20 @@ async function loadTeamGrid(tournamentId) {
       const trigger = pp.querySelector("[data-pp-trigger]");
       trigger.disabled = true;
       try {
-        await assignToSlot(tournamentId, parseInt(pp.dataset.assignTeam, 10), pp.dataset.assignSlot, player.id);
+        const targetNo = parseInt(pp.dataset.assignTeam, 10);
+        const others = teams.filter((tm) => tm.teamNumber !== targetNo && (tm.player1Id === player.id || tm.player2Id === player.id));
+        const sameTeam = teams.find((tm) => tm.teamNumber === targetNo && (tm.player1Id === player.id || tm.player2Id === player.id));
+        if (sameTeam) {
+          showMsg(errEl, `${player.name || "That player"} is already on this team.`);
+          trigger.disabled = false;
+          return;
+        }
+        if (others.length) {
+          const list = others.map((tm) => `Team ${tm.teamNumber}`).join(", ");
+          const ok = window.confirm(`${player.name || "This player"} is already on ${list} in this tournament.\n\nPutting them on Team ${targetNo} too means they will play for two teams.\nOnly do this for a past or external tournament, never for a normal one.\n\nAdd them to Team ${targetNo} as well?`);
+          if (!ok) { trigger.disabled = false; return; }
+        }
+        await assignToSlot(tournamentId, targetNo, pp.dataset.assignSlot, player.id, { allowSecondTeam: others.length > 0 });
         loadTeamGrid(tournamentId);
       } catch (err) {
         console.error(err);
@@ -978,7 +989,10 @@ async function loadTeamGrid(tournamentId) {
       btn.addEventListener("click", async () => {
         btn.disabled = true;
         try {
-          await unregisterPlayer(tournamentId, btn.dataset.removePlayer);
+          const pid = btn.dataset.removePlayer;
+          const onTeams = teams.filter((tm) => tm.player1Id === pid || tm.player2Id === pid);
+          if (onTeams.length > 1 && btn.dataset.removeTeam) await removeFromTeam(tournamentId, btn.dataset.removeTeam, pid); // only this team
+          else await unregisterPlayer(tournamentId, pid);
           loadTeamGrid(tournamentId);
         } catch (err) {
           console.error(err);
@@ -1147,7 +1161,9 @@ function svgToImage(svg) {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = reject;
-    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    // browsers only draw an SVG picture that declares its namespace
+    const withNs = svg.includes("xmlns=") ? svg : svg.replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ');
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(withNs);
   });
 }
 
@@ -1155,7 +1171,8 @@ async function drawGroupsImage(canvas, data) {
   if (typeof document !== "undefined" && document.fonts && document.fonts.load) {
     await Promise.all(["900 40px Cairo", "700 24px Cairo", "600 24px Cairo", "700 22px 'Space Mono'"].map((f) => document.fonts.load(f).catch(() => null)));
   }
-  const W = 1080, H = 1350;
+  // 3 groups keep the usual 1080x1350 picture; 2 groups are shorter, 4 groups taller
+  const W = 1080, H = data.groups.length === 3 ? 1350 : 276 + data.groups.length * 334 + 72;
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
@@ -1301,8 +1318,9 @@ async function makeGroupsImage(tid) {
     const [tSnap, teams] = await Promise.all([getDoc(doc(db, "tournaments", tid)), fetchTeams(tid)]);
     if (!tSnap.exists()) { out.innerHTML = ""; return; }
     const used = teams.filter((tm) => tm.player1Id || tm.player2Id);
-    const grouped = [1, 2, 3].map((g) => used.filter((tm) => tm.group === g).sort((a, b) => a.teamNumber - b.teamNumber));
-    const noGroup = used.filter((tm) => ![1, 2, 3].includes(tm.group)).length;
+    const gList = Array.from({ length: groupCountOf(tSnap.data().totalTeams) }, (_, i) => i + 1);
+    const grouped = gList.map((g) => used.filter((tm) => tm.group === g).sort((a, b) => a.teamNumber - b.teamNumber));
+    const noGroup = used.filter((tm) => !gList.includes(tm.group)).length;
     if (noGroup > 0 || grouped.some((g) => g.length === 0)) {
       out.innerHTML = `<div class="msg error show">Every team needs a group first (${noGroup} team(s) have none yet). Use Auto-balance groups, or the group menus in the grid below.</div>`;
       return;
@@ -1338,7 +1356,7 @@ $("tm-image-btn").addEventListener("click", () => { const tid = $("tm-tournament
 
 // ---------------- Tournament Manager: auto-balance the groups ----------------
 // Preview first (several options to cycle through); only "Apply" writes anything.
-const bal = { tid: null, teams: [], names: new Map(), options: [], i: 0, playersById: new Map(), priority: "mix" };
+const bal = { tid: null, gc: 3, teams: [], names: new Map(), options: [], i: 0, playersById: new Map(), priority: "mix" };
 
 async function runBalance() {
   const tid = $("tm-tournament").value;
@@ -1346,7 +1364,8 @@ async function runBalance() {
   if (!tid) return;
   out.innerHTML = '<span class="spinner"></span> Calculating...';
   try {
-    const [teams, fixtures] = await Promise.all([fetchTeams(tid), fetchFixtures(tid)]);
+    const [teams, fixtures, tSnap] = await Promise.all([fetchTeams(tid), fetchFixtures(tid), getDoc(doc(db, "tournaments", tid))]);
+    const gc = groupCountOf(tSnap.exists() ? tSnap.data().totalTeams : 12);
     if (fixtures.length > 0) {
       out.innerHTML = '<div class="msg error show">Matches were already generated for this tournament. Reset them in the Results tab first, then balance the groups again.</div>';
       return;
@@ -1354,12 +1373,12 @@ async function runBalance() {
     const used = teams.filter((tm) => tm.player1Id || tm.player2Id);
     const players = await fetchPlayersByIds([...new Set(used.flatMap((tm) => [tm.player1Id, tm.player2Id].filter(Boolean)))]);
     const playersById = new Map(players.map((p) => [p.id, p]));
-    const res = balanceGroups(used, playersById, 6, "mix");
+    const res = balanceGroups(used, playersById, 6, "mix", gc);
     if (!res.ok) {
       out.innerHTML = `<div class="msg error show" style="white-space:pre-line;">Can't balance the groups yet:\n${res.errors.map(escapeHtml).join("\n")}</div>`;
       return;
     }
-    Object.assign(bal, { tid, teams: used, playersById, priority: "mix", names: new Map(players.map((p) => [p.id, p.name || "—"])), options: res.options, i: 0, bestGap: res.bestGap });
+    Object.assign(bal, { tid, gc, teams: used, playersById, priority: "mix", names: new Map(players.map((p) => [p.id, p.name || "—"])), options: res.options, i: 0, bestGap: res.bestGap });
     renderBalance();
   } catch (err) {
     console.error(err);
@@ -1401,7 +1420,7 @@ $("tm-balance-out").addEventListener("click", async (e) => {
   const modeBtn = e.target.closest("[data-bal-mode]");
   if (modeBtn) {
     if (modeBtn.dataset.balMode === bal.priority) return;
-    const res = balanceGroups(bal.teams, bal.playersById, 6, modeBtn.dataset.balMode);
+    const res = balanceGroups(bal.teams, bal.playersById, 6, modeBtn.dataset.balMode, bal.gc);
     if (!res.ok) return;
     Object.assign(bal, { priority: modeBtn.dataset.balMode, options: res.options, i: 0, bestGap: res.bestGap });
     renderBalance();
@@ -1642,249 +1661,6 @@ $("rules-copy-picked").addEventListener("click", () => {
   const lines = [];
   rulesAdmin.sections.forEach((s) => (s.rules || []).forEach((r) => { if (picked.has(r.id)) lines.push(`${nums.get(r.id)}) ${r.title}`); }));
   rulesCopy(`📌 قواعد مهمة قبل البطولة\n\n${lines.join("\n\n")}\n\nكل القواعد في التطبيق:\n${RULES_LINK}\n${RULES_PATH}`, "Message copied ✓");
-});
-
-// =========================================================================
-// ---------------- Import results (a tournament run by someone else / any format) ----------------
-// Teams are typed once (a player may be in several teams), matches follow in play order.
-// Preview shows every player's points; Confirm saves everything in one transaction (applyMatchList).
-// Verify / Undo reuse the ones from the Results tab. Needs no Tournament Manager teams at all.
-// =========================================================================
-const imp = { tid: null, teams: [], matches: [], candidates: [], byId: new Map(), list: null, blocked: false };
-
-function impClearMsgs() { hideMsg($("imp-error")); hideMsg($("imp-success")); }
-function impResetPreview() { imp.list = null; $("imp-preview").innerHTML = ""; }
-
-async function impLoadPlayers() {
-  const snap = await getDocs(query(collection(db, "players"), orderBy("name")));
-  imp.candidates = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.isActive !== false);
-  imp.byId = new Map(imp.candidates.map((p) => [p.id, p]));
-}
-
-async function impRefreshTournaments() {
-  const keep = $("imp-tournament").value;
-  const list = await loadCoinTournamentSelect("imp-tournament");
-  if (keep && list.some((t) => t.id === keep)) $("imp-tournament").value = keep;
-  if ($("imp-tournament").value && $("imp-tournament").value !== imp.tid) impLoadTournament($("imp-tournament").value);
-}
-
-async function initImportTab() {
-  try {
-    await impLoadPlayers();
-    await impRefreshTournaments();
-  } catch (err) {
-    console.error(err);
-    showMsg($("imp-error"), "Couldn't load the import tab. Reload the page.");
-  }
-}
-
-async function impLoadTournament(tid) {
-  imp.tid = tid;
-  imp.teams = [];
-  imp.matches = [];
-  impClearMsgs();
-  impResetPreview();
-  const stateEl = $("imp-state");
-  stateEl.innerHTML = "";
-  $("imp-work").classList.remove("hidden");
-  imp.blocked = false;
-  try {
-    const [tSnap, fixtures] = await Promise.all([getDoc(doc(db, "tournaments", tid)), fetchFixtures(tid)]);
-    if (!tSnap.exists()) return;
-    const t = tSnap.data();
-    if (fixtures.length > 0) {
-      imp.blocked = true;
-      stateEl.innerHTML = '<div class="msg error show">This tournament already has matches generated in the Results tab — use the Results tab for it.</div>';
-    } else if (t.pointsApplied) {
-      imp.blocked = true;
-      stateEl.innerHTML = `<div class="msg info show">Points were already calculated for this tournament${t.importedResults ? " (imported)" : ""}.</div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn btn-ghost btn-sm" id="imp-verify" type="button">Verify saved points</button>
-          <button class="btn btn-danger btn-sm" id="imp-undo" type="button">Undo tournament points</button>
-        </div><div id="imp-verify-out" style="margin-top:10px;"></div>`;
-    }
-  } catch (err) {
-    console.error(err);
-    showMsg($("imp-error"), "Couldn't open that tournament. Try again.");
-  }
-  $("imp-work").classList.toggle("hidden", imp.blocked);
-  if (!imp.blocked) {
-    if (imp.teams.length === 0) for (let i = 0; i < 2; i++) imp.teams.push({ p: [null, null] });
-    if (imp.matches.length === 0) imp.matches.push({ round: "", a: "", b: "", sa: "", sb: "" });
-    impRenderTeams();
-    impRenderMatches();
-  }
-}
-
-function impRenderTeams() {
-  const nameOf = (id) => (id && imp.byId.get(id) ? imp.byId.get(id).name || "—" : null);
-  $("imp-teams").innerHTML = imp.teams.map((tm, i) => `
-    <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
-      <span style="font-family:var(--font-mono); font-size:12px; color:var(--text-soft); width:30px;">T${i + 1}</span>
-      ${[0, 1].map((si) => `
-        <div class="pp" data-pp data-imp-team="${i}" data-imp-slot="${si}" style="position:relative; flex:1 1 190px; min-width:170px;">
-          <button type="button" class="pp-trigger${tm.p[si] ? " has-value" : ""}" data-pp-trigger>
-            <span class="pp-trigger-label">${tm.p[si] ? escapeHtml(nameOf(tm.p[si]) || "—") : "+ Select player"}</span><span class="pp-caret">▾</span>
-          </button>
-          <div class="pp-panel hidden">
-            <input type="text" class="pp-search" placeholder="Search by name or code" autocomplete="off">
-            <div class="pp-chips hidden"></div>
-            <div class="pp-list"></div>
-          </div>
-        </div>`).join("")}
-    </div>`).join("");
-  setupAdminPickers($("imp-teams"), imp.candidates, (pp, player) => {
-    imp.teams[Number(pp.dataset.impTeam)].p[Number(pp.dataset.impSlot)] = player.id;
-    impResetPreview();
-    impRenderTeams();
-  });
-}
-
-function impRenderMatches() {
-  const inp = (i, f, w, v, extra = "") => `<input type="${f === "round" ? "text" : "number"}" data-imp-m="${i}" data-f="${f}" value="${escapeHtml(String(v ?? ""))}" ${f === "round" ? 'list="imp-rounds"' : 'min="0" step="1"'} ${extra} style="width:${w}px; padding:9px 8px; text-align:center; border-radius:8px; border:1.5px solid var(--border); background:var(--panel); color:var(--text); font-family:var(--font-mono); font-size:14px;">`;
-  $("imp-matches").innerHTML = imp.matches.map((m, i) => `
-    <div style="display:flex; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
-      <span style="font-family:var(--font-mono); font-size:12px; color:var(--text-soft); width:26px;">${i + 1}</span>
-      ${inp(i, "round", 130, m.round, 'placeholder="Round"')}
-      <span style="color:var(--text-soft); font-size:12px;">T</span>${inp(i, "a", 54, m.a)}
-      ${inp(i, "sa", 54, m.sa)}<span style="color:var(--text-soft);">-</span>${inp(i, "sb", 54, m.sb)}
-      <span style="color:var(--text-soft); font-size:12px;">T</span>${inp(i, "b", 54, m.b)}
-      <button class="link-btn" data-imp-del-match="${i}" type="button" style="color:var(--danger); font-size:13px;">✕</button>
-    </div>`).join("");
-}
-
-$("imp-tournament").addEventListener("change", (e) => { if (e.target.value) impLoadTournament(e.target.value); });
-document.querySelector('[data-admin-tab="import"]').addEventListener("click", () => { impRefreshTournaments().catch((e) => console.error(e)); });
-
-$("imp-add-team").addEventListener("click", () => { imp.teams.push({ p: [null, null] }); impResetPreview(); impRenderTeams(); });
-$("imp-remove-team").addEventListener("click", () => {
-  const n = imp.teams.length;
-  if (n === 0) return;
-  if (imp.matches.some((m) => Number(m.a) === n || Number(m.b) === n)) { showMsg($("imp-error"), `Team ${n} is used in a match — change that match first.`); return; }
-  imp.teams.pop();
-  impClearMsgs();
-  impResetPreview();
-  impRenderTeams();
-});
-$("imp-add-match").addEventListener("click", () => {
-  const last = imp.matches[imp.matches.length - 1];
-  imp.matches.push({ round: last ? last.round : "", a: "", b: "", sa: "", sb: "" });
-  impResetPreview();
-  impRenderMatches();
-});
-$("imp-matches").addEventListener("input", (e) => {
-  const el = e.target.closest("[data-imp-m]");
-  if (!el) return;
-  imp.matches[Number(el.dataset.impM)][el.dataset.f] = el.value;
-  impResetPreview();
-});
-$("imp-matches").addEventListener("click", (e) => {
-  const del = e.target.closest("[data-imp-del-match]");
-  if (!del) return;
-  imp.matches.splice(Number(del.dataset.impDelMatch), 1);
-  if (imp.matches.length === 0) imp.matches.push({ round: "", a: "", b: "", sa: "", sb: "" });
-  impResetPreview();
-  impRenderMatches();
-});
-
-// builds the list for the engine, with plain-language errors
-function impBuildList() {
-  const errors = [];
-  imp.teams.forEach((tm, i) => {
-    const used = imp.matches.some((m) => Number(m.a) === i + 1 || Number(m.b) === i + 1);
-    if (used && (!tm.p[0] || !tm.p[1])) errors.push(`Team ${i + 1} needs two players.`);
-    if (used && tm.p[0] && tm.p[0] === tm.p[1]) errors.push(`Team ${i + 1}: the two players must be different.`);
-  });
-  const list = [];
-  imp.matches.forEach((m, i) => {
-    const n = i + 1;
-    const a = Number(m.a), b = Number(m.b);
-    const A = imp.teams[a - 1], B = imp.teams[b - 1];
-    if (!Number.isInteger(a) || !A) { errors.push(`Match ${n}: team A number isn't one of your teams.`); return; }
-    if (!Number.isInteger(b) || !B) { errors.push(`Match ${n}: team B number isn't one of your teams.`); return; }
-    if (a === b) { errors.push(`Match ${n}: a team can't play itself.`); return; }
-    if (m.sa === "" || m.sb === "") { errors.push(`Match ${n}: enter both scores.`); return; }
-    list.push({ order: n, label: (m.round || "").trim(), team1: [A.p[0], A.p[1]], team2: [B.p[0], B.p[1]], score1: parseInt(m.sa, 10), score2: parseInt(m.sb, 10) });
-  });
-  return { errors, list };
-}
-
-$("imp-preview-btn").addEventListener("click", async () => {
-  impClearMsgs();
-  const out = $("imp-preview");
-  const { errors, list } = impBuildList();
-  if (errors.length) { out.innerHTML = `<div class="msg error show" style="white-space:pre-line;">Fix this first:\n${errors.map(escapeHtml).join("\n")}</div>`; return; }
-  out.innerHTML = '<span class="spinner"></span> Calculating...';
-  try {
-    const ids = [...new Set(list.flatMap((m) => [...m.team1, ...m.team2]).filter(Boolean))];
-    const players = await fetchPlayersByIds(ids);
-    const calc = computeMatchListPoints(list, new Map(players.map((p) => [p.id, p])));
-    if (!calc.ok) { out.innerHTML = `<div class="msg error show" style="white-space:pre-line;">Can't calculate yet:\n${calc.errors.map(escapeHtml).join("\n")}</div>`; return; }
-    imp.list = calc.matches;
-    const rows = [...calc.players].sort((a, b) => (b.after.rating - b.before.rating) - (a.after.rating - a.before.rating)).map((p) => {
-      const d = p.after.rating - p.before.rating;
-      return `<tr><td>${escapeHtml(p.name)}</td><td>${Math.round(p.before.rating)} → ${Math.round(p.after.rating)}</td>
-        <td style="color:${d >= 0 ? "var(--live)" : "var(--danger)"}; font-family:var(--font-mono); font-weight:700;">${d >= 0 ? "+" : ""}${d.toFixed(1)}</td>
-        <td>${p.after.matchesPlayed - p.before.matchesPlayed}</td></tr>`;
-    }).join("");
-    out.innerHTML = `<p class="sub" style="margin-bottom:6px;">Preview: ${calc.players.length} players, ${calc.matches.length} matches. Nothing has been saved yet.</p>
-      <div style="overflow-x:auto;"><table class="players"><thead><tr><th>Player</th><th>Points</th><th>Change</th><th>Matches</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <button class="btn btn-primary" id="imp-apply-btn" type="button" style="margin-top:14px;">Confirm &amp; add points to all ${calc.players.length} players</button>`;
-  } catch (err) {
-    console.error(err);
-    out.innerHTML = '<div class="msg error show">Something went wrong calculating the preview. Try again.</div>';
-  }
-});
-
-$("imp-preview").addEventListener("click", async (e) => {
-  const btn = e.target.closest("#imp-apply-btn");
-  if (!btn || !imp.list) return;
-  const n = new Set(imp.list.flatMap((m) => [...m.team1, ...m.team2])).size;
-  if (!confirm(`Add the points to all ${n} players now?\n\nIt's all-or-nothing: either every player is updated, or nobody is. You can undo it afterwards.`)) return;
-  btn.disabled = true;
-  btn.textContent = "Saving...";
-  impClearMsgs();
-  try {
-    const res = await applyMatchList(imp.tid, imp.list);
-    const v = await verifyApplied(imp.tid);
-    await impLoadTournament(imp.tid);
-    if (v.ok) showMsg($("imp-success"), `Done ✓ Points were added for ${res.players.length} players. ${v.matchCount} matches and ${v.historyCount} history entries were saved and double-checked.`);
-    else showMsg($("imp-error"), "The points were saved, but the double-check found differences:\n" + v.mismatches.join("\n"));
-  } catch (err) {
-    console.error(err);
-    if (err.code === "validation") showMsg($("imp-error"), "Nothing was changed. Problems found:\n" + err.errors.join("\n"));
-    else showMsg($("imp-error"), "Something went wrong, so NOTHING was changed (the save is all-or-nothing). Try again.\n" + (err.message || ""));
-    btn.disabled = false;
-    btn.textContent = `Confirm & add points to all ${n} players`;
-  }
-});
-
-$("imp-state").addEventListener("click", async (e) => {
-  if (e.target.closest("#imp-verify")) {
-    const out = $("imp-verify-out");
-    out.innerHTML = '<span class="spinner"></span> Checking...';
-    try {
-      const v = await verifyApplied(imp.tid);
-      out.innerHTML = v.ok
-        ? `<div class="msg success show">✓ All ${v.total} players match the saved calculation. ${v.matchCount} matches and ${v.historyCount} history entries found.</div>`
-        : `<div class="msg error show" style="white-space:pre-line;">Differences found:\n${v.mismatches.map(escapeHtml).join("\n")}\n\n(If players have played other matches since, their numbers will naturally differ.)</div>`;
-    } catch (err) {
-      console.error(err);
-      out.innerHTML = '<div class="msg error show">Couldn\'t run the check. Try again.</div>';
-    }
-  } else if (e.target.closest("#imp-undo")) {
-    if (!confirm("Undo this tournament's points?\n\nEvery player goes back to their exact numbers from before, and the matches / history entries it created are removed.")) return;
-    impClearMsgs();
-    try {
-      const res = await revertTournamentPoints(imp.tid);
-      await impLoadTournament(imp.tid);
-      showMsg($("imp-success"), `Undone ✓ ${res.restored} players were restored to their previous points.`);
-    } catch (err) {
-      console.error(err);
-      if (err.code === "validation") showMsg($("imp-error"), "Nothing was changed — it can't be undone safely:\n" + err.errors.join("\n"));
-      else showMsg($("imp-error"), "Something went wrong, so nothing was changed. " + (err.message || ""));
-    }
-  }
 });
 
 async function loadCoinTournamentSelect(selectId) {
@@ -3502,6 +3278,7 @@ $("eif-btn").addEventListener("click", async () => {
 // (all-or-nothing), then double-checked. See bracket.js for the logic.
 // =========================================================================
 
+const rsGc = () => groupCountOf(rs.tournament ? rs.tournament.totalTeams : 12); // 8 teams = 2 groups, 12 = 3, 16 = 4
 const rs = { editingDraw: false, editingSemi: false, tid: null, tournament: null, teams: [], fixtures: [], playersById: new Map(), bracket: null, calc: null, busy: false };
 
 const rsOk = (msg) => showMsg($("rs-success"), msg);
@@ -3668,7 +3445,7 @@ const rsTag = (br, r) => `${rsPosLabel(br, r)} · ${r.wins}W ${r.diff > 0 ? "+" 
 
 function rsDrawHtml(br) {
   if (!br.qualified || !br.koPlan) return "";
-  const eight = br.qualifiers === 8;
+  const eight = br.qualifiers === 8 || br.groupCount === 2;
   const rowOf = (id) => br.qualified.find((r) => r.teamId === id);
   const tg = (id) => (eight && rowOf(id) ? ` <span style="font-size:11px; color:var(--text-soft);">(${escapeHtml(rsTag(br, rowOf(id)))})</span>` : "");
   const pairLine = (f, i) => `<div style="margin-top:8px; font-size:13px;">${i + 1}. ${rsTeam(f.team1Players, f.team1Number)}${tg(f.team1Id)} <span style="color:var(--text-soft);">vs</span> ${rsTeam(f.team2Players, f.team2Number)}${tg(f.team2Id)}</div>`;
@@ -3713,13 +3490,14 @@ function rsQualifiersHtml(br, needChoice) {
 // Semi-final draw card (8-team flow): shows the planned semi-finals and lets the admin
 // pair the 4 quarter-final winners by hand, like the quarter-final draw.
 function rsSemiDrawHtml(br) {
-  if (br.qualifiers !== 8 || !br.semiPlan || !br.semiWinners) return "";
+  if (!br.semiPlan || !br.semiWinners) return "";
   const pairLine = (f, i) => `<div style="margin-top:8px; font-size:13px;">${i + 1}. ${rsTeam(f.team1Players, f.team1Number)} <span style="color:var(--text-soft);">vs</span> ${rsTeam(f.team2Players, f.team2Number)}</div>`;
   const hasSemis = rs.fixtures.some((f) => ["sf-1", "sf-2", "final", "third"].includes(f.id));
+  const semiRule = br.groupCount === 4 ? "QF1 winner v QF2 winner, QF3 winner v QF4 winner" : "QF1 winner v QF4 winner, QF2 winner v QF3 winner";
 
   if (!rs.editingSemi) {
     return `<div class="msg info show" style="margin-top:14px;">
-      <strong>Semi-final draw</strong> <span style="color:var(--text-soft);">· ${br.customSemi ? "entered by hand" : "default (QF1 winner v QF4 winner, QF2 winner v QF3 winner)"}</span>
+      <strong>Semi-final draw</strong> <span style="color:var(--text-soft);">· ${br.customSemi ? "entered by hand" : "default (${semiRule})"}</span>
       ${br.semiPlan.map(pairLine).join("")}
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
         <button class="btn btn-ghost btn-sm" data-edit-semi type="button">Edit draw</button>
@@ -3759,38 +3537,41 @@ function renderResults() {
   }
 
   if (fixtures.length === 0) {
-    const { blocking, warnings } = checkReadiness(rs.teams, rs.playersById);
+    const gc = rsGc();
+    const { blocking, warnings } = checkReadiness(rs.teams, rs.playersById, gc);
     html += `<p class="sub" style="margin-bottom:10px;">No matches yet. They're created from the teams and groups set in Tournament Manager.</p>
-      ${blocking.length ? `<div class="msg error show" style="white-space:pre-line;">${blocking.map(escapeHtml).join("\n")}</div>` : '<div class="msg success show">All 12 teams are in place — ready to create the group matches.</div>'}
+      ${blocking.length ? `<div class="msg error show" style="white-space:pre-line;">${blocking.map(escapeHtml).join("\n")}</div>` : `<div class="msg success show">All ${gc * 4} teams are in place — ready to create the group matches.</div>`}
       ${warnings.length ? `<div class="msg info show" style="white-space:pre-line;">${warnings.map(escapeHtml).join("\n")}</div>` : ""}
-      <button class="btn btn-primary" id="rs-generate-groups" type="button" ${blocking.length ? "disabled" : ""}>Generate group matches (18)</button>`;
+      <button class="btn btn-primary" id="rs-generate-groups" type="button" ${blocking.length ? "disabled" : ""}>Generate group matches (${gc * 6})</button>`;
   } else {
-    const br = deriveBracket(fixtures, overrides);
+    const gc = rsGc();
+    const groupNums = Array.from({ length: gc }, (_, i) => i + 1);
+    const br = deriveBracket(fixtures, overrides, gc);
     rs.bracket = br;
     if (!applied && rsTeamsChanged()) {
       html += '<div class="msg error show">The teams or groups were changed after these matches were generated. Use "Reset all matches" and generate them again so the matches match the teams.</div>';
     }
     if (!applied) {
-      const groupsDone = [1, 2, 3].every((g) => br.standings[g].complete);
-      const needChoice = groupsDone && overrides.qualifiers === undefined && !fixtures.some((f) => f.stage !== "group");
-      const label = br.next ? { ko: "knockout matches (3)", semi: "semi-final", final: br.qualifiers === 8 ? "final + 3rd place match" : "final", qf: "quarter-finals (4)", sf: "semi-finals (2)" }[br.next.stage] : null;
-      if (groupsDone) html += rsQualifiersHtml(br, needChoice);
+      const groupsDone = groupNums.every((g) => br.standings[g].complete);
+      const needChoice = gc === 3 && groupsDone && overrides.qualifiers === undefined && !fixtures.some((f) => f.stage !== "group");
+      const label = br.next ? { ko: "knockout matches (3)", semi: "semi-final", final: br.hasThirdFlow ? "final + 3rd place match" : "final", qf: "quarter-finals (4)", sf: "semi-finals (2)" }[br.next.stage] : null;
+      if (groupsDone && gc === 3) html += rsQualifiersHtml(br, needChoice);
       html += `<div style="display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 4px;">
         ${label ? `<button class="btn btn-primary btn-sm" id="rs-generate-next" type="button" ${needChoice ? "disabled" : ""}>Generate ${label}</button>` : ""}
         <button class="btn btn-ghost btn-sm" id="rs-reset" type="button" style="color:var(--danger);">Reset all matches</button>
       </div>`;
-      html += rsDecisionsHtml(br.needs, br.qualifiers === 8);
+      html += rsDecisionsHtml(br.needs, gc === 3 && br.qualifiers === 8);
       html += rsDrawHtml(br);
       html += rsSemiDrawHtml(br);
     }
-    [1, 2, 3].forEach((g) => {
+    groupNums.forEach((g) => {
       html += rsGroupBlock(g, br.standings[g], fixtures.filter((f) => f.stage === "group" && f.group === g), applied);
     });
     const later = fixtures.filter((f) => f.stage !== "group");
     if (later.length) {
       html += `<div style="margin-top:22px;"><h2 style="font-family:var(--font-display); font-weight:800; font-size:16px; margin:0;">Knockout</h2>${later.map((f) => rsFixtureRow(f, applied)).join("")}</div>`;
     }
-    if (!applied && br.qualifiers === 8) {
+    if (!applied && br.hasThirdFlow) {
       if (br.thirdPlan) {
         html += `<div style="margin-top:14px;"><button class="btn btn-ghost btn-sm" id="rs-add-third" type="button">Add 3rd place match</button>
           <div class="hint" style="margin-top:6px;">The 3rd place match is part of the tournament (played before the final). Add it back if you removed it. A team that doesn't show up forfeits it.</div></div>`;
@@ -3806,7 +3587,7 @@ function renderResults() {
         ${line("🥇", p.champion)}${line("🥈", p.runnerUp)}${p.third ? line("🥉", p.third) : ""}${p.fourth ? line("4th", p.fourth) : ""}${p.jointThird ? p.jointThird.map((x) => line("🥉", x)).join("") + '<br><span style="font-size:12px; color:var(--text-soft);">(no 3rd place match — shared 3rd place)</span>' : ""}</div>`;
     }
     if (!applied) {
-      const expectedTotal = br.qualifiers === 8 ? 25 + (br.hasThird ? 1 : 0) : 23;
+      const expectedTotal = gc * 6 + (gc === 3 ? (br.qualifiers === 8 ? 7 : 5) : br.knockoutCount) + (br.hasThirdFlow && br.hasThird ? 1 : 0);
       const allDone = fixtures.length === expectedTotal && fixtures.every((f) => f.done);
       html += `<div style="margin-top:26px; padding-top:18px; border-top:1px solid var(--border);">
         <h2 style="font-family:var(--font-display); font-weight:800; font-size:16px; margin:0 0 4px;">Calculate points</h2>
@@ -3857,12 +3638,13 @@ async function rsRun(fn) {
 
 async function rsGenerateGroups() {
   rsClear();
-  const { blocking } = checkReadiness(rs.teams, rs.playersById);
+  const gc = rsGc();
+  const { blocking } = checkReadiness(rs.teams, rs.playersById, gc);
   if (blocking.length) { rsErr(blocking.join("\n")); return; }
-  if (!confirm("Create the 18 group matches now?\n\nMake sure the teams and groups are final — if you change a team later you'll need to reset the matches and generate them again.")) return;
+  if (!confirm(`Create the ${gc * 6} group matches now?\n\nMake sure the teams and groups are final — if you change a team later you'll need to reset the matches and generate them again.`)) return;
   await rsRun(async () => {
     try {
-      await createFixtures(rs.tid, generateGroupFixtures(rs.teams));
+      await createFixtures(rs.tid, generateGroupFixtures(rs.teams, gc));
       await loadResults(rs.tid);
       rsOk("Group matches created. Enter each result as it's played.");
     } catch (err) {
@@ -3923,7 +3705,7 @@ async function rsSaveFixture(fxId) {
   if (!usual && !confirm(`${s1}-${s2} isn't a usual score for one set (first to 6). Save it anyway?`)) return;
 
   const updated = rs.fixtures.map((f) => (f.id === fxId ? { ...f, score1: s1, score2: s2, done: true } : f));
-  const br = deriveBracket(updated, rs.tournament.bracketOverrides || {});
+  const br = deriveBracket(updated, rs.tournament.bracketOverrides || {}, rsGc());
   if (br.staleIds.length && !rsConfirmStale(br.staleIds)) return;
 
   await rsRun(async () => {
@@ -3965,7 +3747,7 @@ async function rsSaveSpecial(fxId, mode) {
   }
 
   const updated = rs.fixtures.map((x) => (x.id === fxId ? { ...x, score1: s1, score2: s2, done: true, kind: extra.kind ?? null, forfeit: extra.forfeit ?? null } : x));
-  const br = deriveBracket(updated, rs.tournament.bracketOverrides || {});
+  const br = deriveBracket(updated, rs.tournament.bracketOverrides || {}, rsGc());
   if (br.staleIds.length && !rsConfirmStale(br.staleIds)) return;
 
   await rsRun(async () => {
@@ -3982,7 +3764,7 @@ async function rsSaveSpecial(fxId, mode) {
 }
 
 async function rsSaveOverrides(overrides) {
-  const br = deriveBracket(rs.fixtures, overrides);
+  const br = deriveBracket(rs.fixtures, overrides, rsGc());
   if (br.staleIds.length && !rsConfirmStale(br.staleIds)) return;
   await rsRun(async () => {
     try {

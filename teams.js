@@ -240,6 +240,20 @@ export async function removeFromSlot(tournamentId, playerId) {
   }
 }
 
+// Admin: removes a player from ONE specific team only (used when the same player is on two teams).
+// Same slot handling as removeFromSlot; participantIds is untouched because they stay on the other team.
+export async function removeFromTeam(tournamentId, teamId, playerId) {
+  const team = (await fetchTeams(tournamentId)).find((x) => x.id === teamId);
+  if (!team) return;
+  const ref = doc(db, "tournaments", tournamentId, "teams", teamId);
+  if (team.player1Id === playerId) {
+    if (team.player2Id) await updateDoc(ref, { player1Id: team.player2Id, player2Id: null, registeredAt: null });
+    else await deleteDoc(ref);
+  } else if (team.player2Id === playerId) {
+    await updateDoc(ref, { player2Id: null });
+  }
+}
+
 // Full unregister: removes them from participantIds/waitingList, then handles
 // the vacated slot according to their role:
 //  - Partner (player2) leaving: the slot just goes empty. Nobody from the
@@ -333,8 +347,9 @@ export async function addPartner(tournamentId, teamId, partnerId) {
 // Admin-only: place a specific player directly into team #teamNumber's given
 // slot ('player1' | 'player2'), pulling them out of wherever they currently
 // are first (if anywhere), and registering them if they weren't already.
-export async function assignToSlot(tournamentId, teamNumber, slot, playerId) {
-  await removeFromSlot(tournamentId, playerId); // no-op if not on a team yet
+export async function assignToSlot(tournamentId, teamNumber, slot, playerId, opts = {}) {
+  // opts.allowSecondTeam: keep their current team and put them on this one too (admin, past/external tournaments)
+  if (!opts.allowSecondTeam) await removeFromSlot(tournamentId, playerId); // no-op if not on a team yet
   // placed on a team => no longer on the waiting list
   await updateDoc(doc(db, "tournaments", tournamentId), {
     participantIds: arrayUnion(playerId),

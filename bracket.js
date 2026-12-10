@@ -17,7 +17,12 @@ import {
 import { computeMatchPointChanges, isRanked, tierFromPoints } from "./utils.js";
 
 const GROUPS = [1, 2, 3];
+// 8 teams = 2 groups, 12 teams = 3 groups (the original format), 16 teams = 4 groups. Everything else is treated as 3 groups.
+export const groupCountOf = (totalTeams) => (totalTeams === 8 ? 2 : totalTeams === 16 ? 4 : 3);
+const groupList = (n) => Array.from({ length: n }, (_, i) => i + 1);
 const EXPECTED_FIXTURES = { group: 18, ko: 3, semi: 1, final: 1 };
+const EXPECTED_FIXTURES_2 = { group: 12, sf: 2, final: 1 }; // 8 teams / 2 groups (+ an optional third-place match)
+const EXPECTED_FIXTURES_4 = { group: 24, qf: 4, sf: 2, final: 1 }; // 16 teams / 4 groups (+ an optional third-place match)
 const EXPECTED_FIXTURES_8 = { group: 18, qf: 4, sf: 2, final: 1 }; // (+ an optional third-place match)
 
 // ---------------------------------------------------------------- helpers
@@ -46,18 +51,30 @@ export function fixturePlayerIds(fixtures) {
 }
 
 // ------------------------------------------------------------- readiness
-export function checkReadiness(teams, playersById) {
+export function checkReadiness(teams, playersById, groupCount = 3) {
   const blocking = [];
   const warnings = [];
-  const byGroup = { 1: [], 2: [], 3: [] };
+  const byGroup = {};
+  groupList(groupCount).forEach((g) => { byGroup[g] = []; });
   let ungrouped = 0;
   teams.forEach((tm) => { if (byGroup[tm.group]) byGroup[tm.group].push(tm); else ungrouped++; });
-  GROUPS.forEach((g) => {
+  groupList(groupCount).forEach((g) => {
     if (byGroup[g].length !== 4) blocking.push(`Group ${g} has ${byGroup[g].length} team(s) — it needs exactly 4 (set groups in Tournament Manager).`);
   });
   if (ungrouped > 0) blocking.push(`${ungrouped} team(s) have no group yet.`);
   teams.forEach((tm) => {
     if (byGroup[tm.group] && (!tm.player1Id || !tm.player2Id)) blocking.push(`Team ${tm.teamNumber} doesn't have 2 players yet.`);
+  });
+  // the same player on two teams is allowed (past / external tournaments), but never on two teams of the SAME group:
+  // those teams would have to play each other
+  groupList(groupCount).forEach((g) => {
+    const seen = new Map();
+    byGroup[g].forEach((tm) => [tm.player1Id, tm.player2Id].filter(Boolean).forEach((id) => {
+      if (seen.has(id) && seen.get(id) !== tm.teamNumber) {
+        const p = playersById.get(id);
+        blocking.push(`${(p && p.name) || "A player"} is on Team ${seen.get(id)} and Team ${tm.teamNumber}, which are both in Group ${g} — they would have to play each other. Move one of those teams to another group.`);
+      } else seen.set(id, tm.teamNumber);
+    }));
   });
   teams.forEach((tm) => [tm.player1Id, tm.player2Id].filter(Boolean).forEach((id) => {
     const p = playersById.get(id);
@@ -68,7 +85,7 @@ export function checkReadiness(teams, playersById) {
 }
 
 // ----------------------------------------------------------- balanced groups
-// Splits 12 teams into 3 groups of 4 that are as equal in strength as possible.
+// Splits the teams into groups of 4 (2, 3 or 4 groups) that are as equal in strength as possible.
 // Team strength = rating of player 1 + rating of player 2.
 //  1. every way of splitting the 12 teams is tried (only 5775 of them);
 //  2. the groups must be as equal as possible (gap between the strongest and weakest
@@ -91,9 +108,10 @@ export function teamStrength(team, playersById) {
 
 // priority "mix" (default): even rank mix first, then equal totals. priority "total": equal totals first
 // (the rank mix is still reported, but not enforced).
-export function balanceGroups(teams, playersById, limit = 6, priority = "mix") {
+export function balanceGroups(teams, playersById, limit = 6, priority = "mix", groupCount = 3) {
   const errors = [];
-  if (teams.length !== 12) errors.push(`The tournament needs exactly 12 teams (found ${teams.length}).`);
+  const need = groupCount * 4;
+  if (teams.length !== need) errors.push(`The tournament needs exactly ${need} teams (found ${teams.length}).`);
   const items = [];
   const fam = (id) => tierFromPoints(playersById.get(id).ratingPoints).split("_")[0];
   teams.forEach((tm) => {
@@ -116,45 +134,81 @@ export function balanceGroups(teams, playersById, limit = 6, priority = "mix") {
   };
   const idx = items.map((_, i) => i);
   const famList = [...new Set(items.flatMap((it) => it.fams))];
+  const evalGroups = (groups) => {
+    const totals = groups.map((g) => g.reduce((s, i) => s + items[i].strength, 0));
+    const spreads = groups.map((g) => { const v = g.map((i) => items[i].strength); return Math.max(...v) - Math.min(...v); });
+    const pairSum = groups.reduce((s, g) => {
+      let t = 0;
+      for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) t += Math.abs(items[g[x]].strength - items[g[y]].strength);
+      return s + t;
+    }, 0);
+    // players per rank in each group, and how uneven that is (0 = perfectly even)
+    const mixes = groups.map((g) => {
+      const m = {};
+      g.forEach((i) => items[i].fams.forEach((f) => { m[f] = (m[f] || 0) + 1; }));
+      return m;
+    });
+    const imbalance = famList.reduce((sum, f) => {
+      const c = mixes.map((m) => m[f] || 0);
+      return sum + (Math.max(...c) - Math.min(...c));
+    }, 0);
+    return { groups, totals, spreads, pairSum, mixes, imbalance, maxSpread: Math.max(...spreads), gap: Math.max(...totals) - Math.min(...totals), within: spreads.reduce((s, x) => s + x, 0) };
+  };
+
   const all = [];
-  for (const a of combos(idx.slice(1), 3)) {
-    const gA = [0, ...a];
-    const rest = idx.filter((i) => !gA.includes(i));
-    for (const b of combos(rest.slice(1), 3)) {
-      const gB = [rest[0], ...b];
-      const gC = rest.filter((i) => i !== rest[0] && !b.includes(i));
-      const groups = [gA, gB, gC];
-      const totals = groups.map((g) => g.reduce((s, i) => s + items[i].strength, 0));
-      const spreads = groups.map((g) => { const v = g.map((i) => items[i].strength); return Math.max(...v) - Math.min(...v); });
-      const pairSum = groups.reduce((s, g) => {
-        let t = 0;
-        for (let x = 0; x < g.length; x++) for (let y = x + 1; y < g.length; y++) t += Math.abs(items[g[x]].strength - items[g[y]].strength);
-        return s + t;
-      }, 0);
-      // players per rank in each group, and how uneven that is (0 = perfectly even)
-      const mixes = groups.map((g) => {
-        const m = {};
-        g.forEach((i) => items[i].fams.forEach((f) => { m[f] = (m[f] || 0) + 1; }));
-        return m;
-      });
-      const imbalance = famList.reduce((sum, f) => {
-        const c = mixes.map((m) => m[f] || 0);
-        return sum + (Math.max(...c) - Math.min(...c));
-      }, 0);
-      all.push({ groups, totals, spreads, pairSum, mixes, imbalance, maxSpread: Math.max(...spreads), gap: Math.max(...totals) - Math.min(...totals), within: spreads.reduce((s, x) => s + x, 0) });
+  if (groupCount <= 3) {
+    // every way of splitting the teams is tried (35 for 8 teams, 5775 for 12 teams)
+    const rec = (remaining, acc) => {
+      if (remaining.length === 4) { all.push(evalGroups([...acc, remaining])); return; }
+      for (const c of combos(remaining.slice(1), 3)) {
+        const g = [remaining[0], ...c];
+        rec(remaining.filter((i) => !g.includes(i)), [...acc, g]);
+      }
+    };
+    rec(idx, []);
+  } else {
+    // 16 teams: 2.6 million splits is too many for a phone, so many random starting splits are each improved
+    // by swapping two teams between groups while that helps (same rules as below); every split seen is a candidate.
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    const key = (e) => [e.imbalance, e.gap, e.maxSpread, e.pairSum];
+    const better = (x, y) => { const a = key(x), b = key(y); for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+    const seen = new Set();
+    const canon = (groups) => groups.map((g) => g.slice().sort((a, b) => a - b).join(",")).sort().join("|");
+    const keep = (e) => { const k = canon(e.groups); if (!seen.has(k)) { seen.add(k); all.push(e); } };
+    for (let start = 0; start < 40; start++) {
+      const order = idx.slice();
+      for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+      let groups = Array.from({ length: groupCount }, (_, g) => order.slice(g * 4, g * 4 + 4));
+      let cur = evalGroups(groups);
+      keep(cur);
+      for (let guard = 0; guard < 60; guard++) {
+        let best = null;
+        for (let ga = 0; ga < groupCount; ga++) for (let gb = ga + 1; gb < groupCount; gb++) {
+          for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) {
+            const ng = groups.map((g) => g.slice());
+            [ng[ga][x], ng[gb][y]] = [ng[gb][y], ng[ga][x]];
+            const e = evalGroups(ng);
+            keep(e);
+            if (better(e, best || cur)) best = e;
+          }
+        }
+        if (!best) break;
+        cur = best; groups = best.groups;
+      }
     }
   }
   const bestImbalance = Math.min(...all.map((o) => o.imbalance));
   const pool = priority === "total" ? all : all.filter((o) => o.imbalance === bestImbalance); // "mix": only the fairest rank mixes continue
   const bestGap = Math.min(...pool.map((o) => o.gap));
-  const avgTotal = all[0].totals.reduce((s, x) => s + x, 0) / 3;
+  const avgTotal = all[0].totals.reduce((s, x) => s + x, 0) / groupCount;
   const tolerance = Math.max(30, avgTotal * 0.005);
   const options = pool
     .filter((o) => o.gap <= bestGap + tolerance)
     .sort((x, y) => x.maxSpread - y.maxSpread || x.pairSum - y.pairSum || x.gap - y.gap)
     .slice(0, limit)
     .map((o) => ({
-      groups: o.groups.map((g) => g.map((i) => items[i])), // [[team,...] x3], group number = position + 1
+      groups: o.groups.map((g) => g.map((i) => items[i])), // [[team,...] x groupCount], group number = position + 1
       totals: o.totals, spreads: o.spreads, gap: o.gap, within: o.within, maxSpread: o.maxSpread, pairSum: o.pairSum, mixes: o.mixes, imbalance: o.imbalance
     }));
   return { ok: true, errors: [], options, bestGap, bestImbalance, tolerance, checked: all.length, mixPool: pool.length, priority };
@@ -163,14 +217,14 @@ export function balanceGroups(teams, playersById, limit = 6, priority = "mix") {
 // -------------------------------------------------------- group fixtures
 // 3 groups x 4 teams, everyone plays everyone: 6 matches per group, 18 total.
 // Order goes round by round across the groups (G1,G2,G3 round 1, then round 2...).
-export function generateGroupFixtures(teams) {
+export function generateGroupFixtures(teams, groupCount = 3) {
   const byGroup = {};
   teams.forEach((tm) => { (byGroup[tm.group] = byGroup[tm.group] || []).push(tm); });
   const ROUNDS = [[[0, 1], [2, 3]], [[0, 2], [1, 3]], [[0, 3], [1, 2]]];
   const out = [];
   let order = 0;
   for (let r = 0; r < ROUNDS.length; r++) {
-    for (const g of GROUPS) {
+    for (const g of groupList(groupCount)) {
       const gt = (byGroup[g] || []).slice().sort((x, y) => x.teamNumber - y.teamNumber);
       ROUNDS[r].forEach(([i, j], k) => {
         out.push(makeFixture({
@@ -187,9 +241,9 @@ export function generateGroupFixtures(teams) {
 // Order: wins, then game difference, then games won, then head-to-head (for a
 // 2-team tie). If a tie that matters (for 1st/2nd/qualifying) is still
 // unresolved the admin has to pick — overrides.groups[g] = [firstId, secondId].
-export function computeStandings(fixtures, overrides = {}) {
+export function computeStandings(fixtures, overrides = {}, groupCount = 3) {
   const res = {};
-  for (const g of GROUPS) {
+  for (const g of groupList(groupCount)) {
     const fx = fixtures.filter((f) => f.stage === "group" && f.group === g);
     const rows = new Map();
     const touch = (id, num, players) => {
@@ -456,7 +510,7 @@ function deriveBracket8(fixtures, overrides, standings) {
     }
   }
   return {
-    standings, next, staleIds, needs, placement, bye: null, qualifiers: 8,
+    standings, next, staleIds, needs, placement, bye: null, qualifiers: 8, hasThirdFlow: true,
     qualified: ranked.qualified,
     koPlan: expectedQf,
     customDraw: validKoOverride(overrides && overrides.ko, standings, overrides),
@@ -466,11 +520,136 @@ function deriveBracket8(fixtures, overrides, standings) {
   };
 }
 
+// ------------------------------------------------- 2-group and 4-group tournaments
+// 8 teams (2 groups):  top 2 of each group -> semi-finals 1A v 2B and 1B v 2A -> final.
+// 16 teams (4 groups): top 2 of each group -> quarter-finals 1A v 2B, 1C v 2D, 1B v 2A, 1D v 2C
+//                      -> semi-finals (winner QF1 v winner QF2, winner QF3 v winner QF4) -> final.
+// Both: a 3rd-place match between the two semi-final losers is part of the tournament (played before
+// the final) but can be removed. The draws can be edited by hand exactly like the 12-team flow
+// (overrides.ko = the first knockout round, overrides.sf = the semi-finals of the 16-team flow).
+function deriveBracketGrouped(fixtures, overrides, standings, n) {
+  const G = groupList(n);
+  const byId = new Map(fixtures.map((f) => [f.id, f]));
+  const firstStage = n === 2 ? "sf" : "qf";
+  const firstIds = n === 2 ? ["sf-1", "sf-2"] : ["qf-1", "qf-2", "qf-3", "qf-4"];
+  const chain = n === 2 ? [firstIds] : [firstIds, ["sf-1", "sf-2"]];
+  const stageOfRound = n === 2 ? ["sf"] : ["qf", "sf"];
+  const orderBase = n * 6 + 1;
+  const sfBase = n === 2 ? orderBase : orderBase + 4;
+  const labelOf = (stage, i) => (stage === "qf" ? `Quarter-final ${i + 1}` : `Semi-final ${i + 1}`);
+
+  const allDone = G.every((g) => standings[g].complete && !standings[g].unresolved);
+  const q = (g, p) => standings[g].rows[p - 1];
+  const qualified = allDone ? G.flatMap((g) => [q(g, 1), q(g, 2)]) : null;
+  let pairs = null;
+  if (qualified) {
+    pairs = n === 2
+      ? [[q(1, 1), q(2, 2)], [q(2, 1), q(1, 2)]]
+      : [[q(1, 1), q(2, 2)], [q(3, 1), q(4, 2)], [q(2, 1), q(1, 2)], [q(4, 1), q(3, 2)]];
+  }
+  let customDraw = false;
+  const ovKo = overrides && overrides.ko;
+  if (qualified && Array.isArray(ovKo) && ovKo.length === pairs.length) {
+    const ids = ovKo.flatMap((p) => [p && p.a, p && p.b]);
+    const allowed = new Set(qualified.map((r) => r.teamId));
+    if (ids.every((id) => typeof id === "string" && allowed.has(id)) && new Set(ids).size === qualified.length) {
+      const m = new Map(qualified.map((r) => [r.teamId, r]));
+      pairs = ovKo.map((p) => [m.get(p.a), m.get(p.b)]);
+      customDraw = true;
+    }
+  }
+  const koPlan = pairs ? pairs.map(([a, b], i) => makeFixture({
+    id: firstIds[i], stage: firstStage, order: orderBase + i, label: labelOf(firstStage, i), a: teamFromRow(a), b: teamFromRow(b)
+  })) : null;
+
+  const staleIds = [];
+  let next = null;
+  let expected = koPlan;
+  let staleRest = false;
+  let lastOk = null;
+  let semiPlan = null, semiWinners = null, customSemi = false;
+  for (let r = 0; r < chain.length; r++) {
+    const ids = chain[r];
+    const ex = ids.map((id) => byId.get(id)).filter(Boolean);
+    if (staleRest) { ex.forEach((f) => staleIds.push(f.id)); expected = null; continue; }
+    const ok = !!expected && ex.length === ids.length && expected.every((e, i) => samePair(e, byId.get(ids[i])));
+    if (ex.length > 0 && !ok) { ex.forEach((f) => staleIds.push(f.id)); staleRest = true; expected = null; continue; }
+    if (!ok) { // nothing created yet for this round
+      if (expected && !next) next = { stage: stageOfRound[r], fixtures: expected };
+      staleRest = true; expected = null; continue;
+    }
+    if (r === chain.length - 1) { lastOk = ex; continue; }
+    // quarter-finals are valid: once all are played, plan the semi-finals from the winners
+    if (ex.every((f) => f.done)) {
+      semiWinners = ex.map((f) => teamFromSide(f, winnerSide(f)));
+      let sp = [[semiWinners[0], semiWinners[1]], [semiWinners[2], semiWinners[3]]];
+      const ovSf = overrides && overrides.sf;
+      const wById = new Map(semiWinners.map((x) => [x.id, x]));
+      if (Array.isArray(ovSf) && ovSf.length === 2) {
+        const sids = ovSf.flatMap((p) => [p && p.a, p && p.b]);
+        if (sids.every((id) => typeof id === "string" && wById.has(id)) && new Set(sids).size === 4) {
+          sp = ovSf.map((p) => [wById.get(p.a), wById.get(p.b)]);
+          customSemi = true;
+        }
+      }
+      expected = sp.map(([a, b], i) => makeFixture({ id: `sf-${i + 1}`, stage: "sf", order: sfBase + i, label: labelOf("sf", i), a, b }));
+      semiPlan = expected;
+    } else expected = null;
+  }
+
+  const exFinal = byId.get("final") || null;
+  const exThird = byId.get("third") || null;
+  let expFinal = null, expThird = null, finalValid = false, thirdValid = false;
+  if (!lastOk) {
+    if (exFinal) staleIds.push("final");
+    if (exThird) staleIds.push("third");
+  } else {
+    if (lastOk.every((f) => f.done)) {
+      const [s1, s2] = lastOk;
+      expFinal = makeFixture({ id: "final", stage: "final", order: sfBase + 3, label: "Final", a: teamFromSide(s1, winnerSide(s1)), b: teamFromSide(s2, winnerSide(s2)) });
+      expThird = makeFixture({ id: "third", stage: "third", order: sfBase + 2, label: "Third place", a: teamFromSide(s1, loserSide(s1)), b: teamFromSide(s2, loserSide(s2)) });
+    }
+    finalValid = !!expFinal && !!exFinal && samePair(expFinal, exFinal);
+    thirdValid = !!expThird && !!exThird && samePair(expThird, exThird);
+    if (exFinal && !finalValid) staleIds.push("final");
+    if (exThird && !thirdValid) staleIds.push("third");
+    if (!next && expFinal && !exFinal) next = { stage: "final", fixtures: exThird || !expThird ? [expFinal] : [expThird, expFinal] };
+  }
+  // left over from the other formats
+  const foreign = n === 2 ? ["qf-1", "qf-2", "qf-3", "qf-4", "ko-1", "ko-2", "ko-3", "semi"] : ["ko-1", "ko-2", "ko-3", "semi"];
+  foreign.forEach((id) => { if (byId.has(id) && !staleIds.includes(id)) staleIds.push(id); });
+
+  const needs = [];
+  G.forEach((g) => { if (standings[g].unresolved) needs.push({ type: "group", group: g, rows: standings[g].rows }); });
+
+  let placement = null;
+  if (finalValid && exFinal.done && lastOk) {
+    const w = winnerSide(exFinal);
+    placement = { champion: teamFromSide(exFinal, w), runnerUp: teamFromSide(exFinal, w === 1 ? 2 : 1) };
+    if (thirdValid && exThird.done) {
+      const tw = winnerSide(exThird);
+      placement.third = teamFromSide(exThird, tw);
+      placement.fourth = teamFromSide(exThird, tw === 1 ? 2 : 1);
+    } else if (!exThird) {
+      placement.jointThird = lastOk.map((f) => teamFromSide(f, loserSide(f)));
+    }
+  }
+  return {
+    standings, next, staleIds, needs, placement, bye: null, qualifiers: n * 2, groupCount: n, hasThirdFlow: true,
+    qualified, koPlan, customDraw,
+    thirdPlan: (!exThird && lastOk && expThird) ? expThird : null,
+    hasThird: !!exThird,
+    semiPlan, semiWinners, customSemi,
+    knockoutCount: n === 2 ? 3 : 7 // matches in the knockout without the optional 3rd-place match
+  };
+}
+
 // One call that answers: what's the standing, what can be generated next,
 // which already-generated later matches are now stale (because an earlier
 // score changed who plays), and which decisions only the admin can make.
-export function deriveBracket(fixtures, overrides = {}) {
-  const standings = computeStandings(fixtures, overrides);
+export function deriveBracket(fixtures, overrides = {}, groupCount = 3) {
+  const standings = computeStandings(fixtures, overrides, groupCount);
+  if (groupCount === 2 || groupCount === 4) return deriveBracketGrouped(fixtures, overrides, standings, groupCount);
   if (overrides && overrides.qualifiers === 8) return deriveBracket8(fixtures, overrides, standings);
   const byId = new Map(fixtures.map((f) => [f.id, f]));
   const existingKo = ["ko-1", "ko-2", "ko-3"].map((id) => byId.get(id)).filter(Boolean);
@@ -541,8 +720,10 @@ export function deriveBracket(fixtures, overrides = {}) {
 export function computeTournamentPoints(fixtures, playersById) {
   const errors = [];
   const ordered = [...fixtures].sort((a, b) => a.order - b.order);
-  const eight = ordered.some((f) => f.stage === "qf");
-  const expected = eight ? EXPECTED_FIXTURES_8 : EXPECTED_FIXTURES;
+  const groupNums = new Set(ordered.filter((f) => f.stage === "group").map((f) => f.group));
+  const gc = groupNums.size === 2 ? 2 : groupNums.size === 4 ? 4 : 3;
+  const eight = gc === 3 && ordered.some((f) => f.stage === "qf");
+  const expected = gc === 2 ? EXPECTED_FIXTURES_2 : gc === 4 ? EXPECTED_FIXTURES_4 : eight ? EXPECTED_FIXTURES_8 : EXPECTED_FIXTURES;
   const counts = { group: 0, ko: 0, semi: 0, qf: 0, sf: 0, third: 0, final: 0 };
   ordered.forEach((f) => { if (counts[f.stage] !== undefined) counts[f.stage]++; });
   Object.keys(expected).forEach((s) => {
@@ -551,13 +732,19 @@ export function computeTournamentPoints(fixtures, playersById) {
   Object.keys(counts).forEach((s) => {
     if (!(s in expected) && s !== "third" && counts[s] > 0) errors.push(`Unexpected ${s} matches found — reset the knockout matches and generate them again.`);
   });
-  if (counts.third > 1 || (counts.third > 0 && !eight)) errors.push("Unexpected third-place match.");
+  if (counts.third > 1 || (counts.third > 0 && !eight && gc === 3)) errors.push("Unexpected third-place match.");
   ordered.forEach((f) => {
     const ok = f.done && Number.isInteger(f.score1) && Number.isInteger(f.score2) && f.score1 >= 0 && f.score2 >= 0 && f.score1 !== f.score2;
     if (!ok) errors.push(`${f.label} (#${f.order}) doesn't have a valid result yet.`);
   });
   const ids = fixturePlayerIds(ordered);
-  if (ids.length !== 24) errors.push(`Expected 24 different players but found ${ids.length}.`);
+  // a player may be on two teams of the same tournament, so count teams (not players); a match can never have the same player on both sides
+  const teamIds = new Set(ordered.flatMap((f) => [f.team1Id, f.team2Id]));
+  if (teamIds.size !== gc * 4) errors.push(`Expected ${gc * 4} teams but found ${teamIds.size}.`);
+  ordered.forEach((f) => {
+    const four = [...f.team1Players, ...f.team2Players];
+    if (new Set(four).size !== 4) errors.push(`${f.label} (#${f.order}): the same player is on both sides of this match.`);
+  });
   // Walkovers (a team didn't play) count in the standings / bracket as a 6-0 win but give
   // NO points and no match to anyone. Players who only appear in walkovers get nothing.
   const countedFixtures = ordered.filter((f) => f.kind !== "walkover");
@@ -757,113 +944,5 @@ export async function revertTournamentPoints(tid) {
       appliedMatchIds: null, appliedHistoryIds: null, appliedSummary: null
     });
     return { restored: entries.length };
-  });
-}
-
-
-// ----------------------------------------------------- imported list of matches
-// For a tournament run by someone else (or in any format): just a list of matches
-//   { order, label, team1: [idA, idB], team2: [idC, idD], score1, score2 }
-// A player may appear in several teams / matches (he just can't be on both sides of one match).
-// Points are worked out match after match in the given order, exactly like recording them one by one.
-export function computeMatchListPoints(matches, playersById) {
-  const errors = [];
-  const ordered = [...matches].sort((a, b) => a.order - b.order);
-  if (ordered.length === 0) errors.push("Add at least one match.");
-  ordered.forEach((m, i) => {
-    const n = i + 1;
-    const ids = [...m.team1, ...m.team2];
-    if (ids.some((id) => !id) || new Set(ids).size !== 4) errors.push(`Match ${n}: it needs 4 different players (a player can't be on both sides).`);
-    const valid = Number.isInteger(m.score1) && Number.isInteger(m.score2) && m.score1 >= 0 && m.score2 >= 0 && m.score1 !== m.score2;
-    if (!valid) errors.push(`Match ${n}: enter a valid score (no tie).`);
-  });
-  const ids = [...new Set(ordered.flatMap((m) => [...m.team1, ...m.team2]).filter(Boolean))];
-  const state = new Map();
-  ids.forEach((id) => {
-    const p = playersById.get(id);
-    if (!p) { errors.push(`A player in these matches no longer exists (${id}).`); return; }
-    if (!isRanked(p)) { errors.push(`${p.name || id} has no rank yet — give them a rank first.`); return; }
-    state.set(id, {
-      id, name: p.name || "—",
-      rating: p.ratingPoints, matches: p.matchesPlayed ?? 0, wins: p.wins ?? 0, losses: p.losses ?? 0,
-      start: { rating: p.ratingPoints, matchesPlayed: p.matchesPlayed ?? 0, wins: p.wins ?? 0, losses: p.losses ?? 0 }
-    });
-  });
-  if (errors.length) return { ok: false, errors };
-
-  const history = [];
-  for (const m of ordered) {
-    const toPlayer = (id) => { const s = state.get(id); return { id: s.id, ratingPoints: s.rating, matchesPlayed: s.matches }; };
-    const results = computeMatchPointChanges(m.team1.map(toPlayer), m.team2.map(toPlayer), m.score1, m.score2);
-    results.forEach((r) => {
-      const s = state.get(r.playerId);
-      history.push({ order: m.order, ...r });
-      s.rating = r.ratingAfter; s.matches += 1;
-      if (r.won) s.wins += 1; else s.losses += 1;
-    });
-  }
-  const players = [...state.values()].map((s) => ({
-    id: s.id, name: s.name, before: s.start,
-    after: { rating: s.rating, matchesPlayed: s.matches, wins: s.wins, losses: s.losses }
-  }));
-  return { ok: true, errors: [], players, history, matches: ordered };
-}
-
-// Saves the whole list in ONE transaction (every match, every history entry, every player, or nothing).
-// Uses the same fields as the Results tab, so Verify and Undo (verifyApplied / revertTournamentPoints)
-// work on it too.
-export async function applyMatchList(tid, matches) {
-  const tRef = doc(db, "tournaments", tid);
-  const ids = [...new Set(matches.flatMap((m) => [...m.team1, ...m.team2]))];
-  const finalizeId = `imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const baseMs = Date.now();
-
-  return runTransaction(db, async (tx) => {
-    const tSnap = await tx.get(tRef);
-    if (!tSnap.exists()) throw new Error("Tournament not found.");
-    if (tSnap.data().pointsApplied) throw new Error("Points were already calculated for this tournament.");
-    const snaps = await Promise.all(ids.map((id) => tx.get(doc(db, "players", id))));
-    const playersById = new Map();
-    snaps.forEach((s, i) => { if (s.exists()) playersById.set(ids[i], { id: ids[i], ...s.data() }); });
-
-    const calc = computeMatchListPoints(matches, playersById);
-    if (!calc.ok) throw Object.assign(new Error(calc.errors.join("\n")), { code: "validation", errors: calc.errors });
-
-    const matchIds = [];
-    const historyIds = [];
-    const refByOrder = new Map();
-    calc.matches.forEach((m) => {
-      const ref = doc(collection(db, "matches"));
-      refByOrder.set(m.order, ref);
-      matchIds.push(ref.id);
-      tx.set(ref, {
-        tournamentId: tid, round: m.label || "", team1: m.team1, team2: m.team2,
-        team1Games: m.score1, team2Games: m.score2, finalizeId,
-        createdAt: Timestamp.fromMillis(baseMs + m.order * 1000)
-      });
-    });
-    calc.history.forEach((h) => {
-      const ref = doc(collection(db, "ratingHistory"));
-      historyIds.push(ref.id);
-      tx.set(ref, {
-        playerId: h.playerId, matchId: refByOrder.get(h.order).id, tournamentId: tid, finalizeId,
-        ratingBefore: h.ratingBefore, opponentAvgRating: h.opponentAvg, expectedScore: h.expectedScore,
-        actualResult: h.actualResult, marginMultiplier: h.marginMultiplier, kFactor: h.kFactor,
-        pointsChange: h.pointsChange, ratingAfter: h.ratingAfter,
-        createdAt: Timestamp.fromMillis(baseMs + h.order * 1000)
-      });
-    });
-    const summaryPlayers = {};
-    calc.players.forEach((p) => {
-      tx.update(doc(db, "players", p.id), {
-        ratingPoints: p.after.rating, matchesPlayed: p.after.matchesPlayed, wins: p.after.wins, losses: p.after.losses
-      });
-      summaryPlayers[p.id] = { name: p.name, before: p.before, after: p.after };
-    });
-    tx.update(tRef, {
-      pointsApplied: true, appliedFinalizeId: finalizeId, appliedAt: serverTimestamp(),
-      appliedMatchIds: matchIds, appliedHistoryIds: historyIds, appliedSummary: summaryPlayers, importedResults: true
-    });
-    return { finalizeId, players: calc.players, matchCount: matchIds.length, historyCount: historyIds.length };
   });
 }
