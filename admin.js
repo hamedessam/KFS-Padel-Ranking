@@ -8,7 +8,7 @@ import { fetchTeams, assignToSlot, unregisterPlayer, setTeamGroup, setTeamGroups
 import {
   checkReadiness, generateGroupFixtures, deriveBracket, computeTournamentPoints, fixturePlayerIds, balanceGroups,
   fetchFixtures, createFixtures, saveFixtureScore, deleteFixtures, saveOverrides,
-  applyTournamentPoints, verifyApplied, revertTournamentPoints
+  applyTournamentPoints, verifyApplied, revertTournamentPoints, computeMatchListPoints, applyMatchList
 } from "./bracket.js";
 
 const $ = (id) => document.getElementById(id);
@@ -189,6 +189,7 @@ function enterAdmin() {
   initStoreOrdersTab();
   initResultsTab();
   initRulesTab();
+  initImportTab();
 }
 
 // ---------------- admin tab switcher ----------------
@@ -1641,6 +1642,249 @@ $("rules-copy-picked").addEventListener("click", () => {
   const lines = [];
   rulesAdmin.sections.forEach((s) => (s.rules || []).forEach((r) => { if (picked.has(r.id)) lines.push(`${nums.get(r.id)}) ${r.title}`); }));
   rulesCopy(`📌 قواعد مهمة قبل البطولة\n\n${lines.join("\n\n")}\n\nكل القواعد في التطبيق:\n${RULES_LINK}\n${RULES_PATH}`, "Message copied ✓");
+});
+
+// =========================================================================
+// ---------------- Import results (a tournament run by someone else / any format) ----------------
+// Teams are typed once (a player may be in several teams), matches follow in play order.
+// Preview shows every player's points; Confirm saves everything in one transaction (applyMatchList).
+// Verify / Undo reuse the ones from the Results tab. Needs no Tournament Manager teams at all.
+// =========================================================================
+const imp = { tid: null, teams: [], matches: [], candidates: [], byId: new Map(), list: null, blocked: false };
+
+function impClearMsgs() { hideMsg($("imp-error")); hideMsg($("imp-success")); }
+function impResetPreview() { imp.list = null; $("imp-preview").innerHTML = ""; }
+
+async function impLoadPlayers() {
+  const snap = await getDocs(query(collection(db, "players"), orderBy("name")));
+  imp.candidates = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => p.isActive !== false);
+  imp.byId = new Map(imp.candidates.map((p) => [p.id, p]));
+}
+
+async function impRefreshTournaments() {
+  const keep = $("imp-tournament").value;
+  const list = await loadCoinTournamentSelect("imp-tournament");
+  if (keep && list.some((t) => t.id === keep)) $("imp-tournament").value = keep;
+  if ($("imp-tournament").value && $("imp-tournament").value !== imp.tid) impLoadTournament($("imp-tournament").value);
+}
+
+async function initImportTab() {
+  try {
+    await impLoadPlayers();
+    await impRefreshTournaments();
+  } catch (err) {
+    console.error(err);
+    showMsg($("imp-error"), "Couldn't load the import tab. Reload the page.");
+  }
+}
+
+async function impLoadTournament(tid) {
+  imp.tid = tid;
+  imp.teams = [];
+  imp.matches = [];
+  impClearMsgs();
+  impResetPreview();
+  const stateEl = $("imp-state");
+  stateEl.innerHTML = "";
+  $("imp-work").classList.remove("hidden");
+  imp.blocked = false;
+  try {
+    const [tSnap, fixtures] = await Promise.all([getDoc(doc(db, "tournaments", tid)), fetchFixtures(tid)]);
+    if (!tSnap.exists()) return;
+    const t = tSnap.data();
+    if (fixtures.length > 0) {
+      imp.blocked = true;
+      stateEl.innerHTML = '<div class="msg error show">This tournament already has matches generated in the Results tab — use the Results tab for it.</div>';
+    } else if (t.pointsApplied) {
+      imp.blocked = true;
+      stateEl.innerHTML = `<div class="msg info show">Points were already calculated for this tournament${t.importedResults ? " (imported)" : ""}.</div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-ghost btn-sm" id="imp-verify" type="button">Verify saved points</button>
+          <button class="btn btn-danger btn-sm" id="imp-undo" type="button">Undo tournament points</button>
+        </div><div id="imp-verify-out" style="margin-top:10px;"></div>`;
+    }
+  } catch (err) {
+    console.error(err);
+    showMsg($("imp-error"), "Couldn't open that tournament. Try again.");
+  }
+  $("imp-work").classList.toggle("hidden", imp.blocked);
+  if (!imp.blocked) {
+    if (imp.teams.length === 0) for (let i = 0; i < 2; i++) imp.teams.push({ p: [null, null] });
+    if (imp.matches.length === 0) imp.matches.push({ round: "", a: "", b: "", sa: "", sb: "" });
+    impRenderTeams();
+    impRenderMatches();
+  }
+}
+
+function impRenderTeams() {
+  const nameOf = (id) => (id && imp.byId.get(id) ? imp.byId.get(id).name || "—" : null);
+  $("imp-teams").innerHTML = imp.teams.map((tm, i) => `
+    <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">
+      <span style="font-family:var(--font-mono); font-size:12px; color:var(--text-soft); width:30px;">T${i + 1}</span>
+      ${[0, 1].map((si) => `
+        <div class="pp" data-pp data-imp-team="${i}" data-imp-slot="${si}" style="position:relative; flex:1 1 190px; min-width:170px;">
+          <button type="button" class="pp-trigger${tm.p[si] ? " has-value" : ""}" data-pp-trigger>
+            <span class="pp-trigger-label">${tm.p[si] ? escapeHtml(nameOf(tm.p[si]) || "—") : "+ Select player"}</span><span class="pp-caret">▾</span>
+          </button>
+          <div class="pp-panel hidden">
+            <input type="text" class="pp-search" placeholder="Search by name or code" autocomplete="off">
+            <div class="pp-chips hidden"></div>
+            <div class="pp-list"></div>
+          </div>
+        </div>`).join("")}
+    </div>`).join("");
+  setupAdminPickers($("imp-teams"), imp.candidates, (pp, player) => {
+    imp.teams[Number(pp.dataset.impTeam)].p[Number(pp.dataset.impSlot)] = player.id;
+    impResetPreview();
+    impRenderTeams();
+  });
+}
+
+function impRenderMatches() {
+  const inp = (i, f, w, v, extra = "") => `<input type="${f === "round" ? "text" : "number"}" data-imp-m="${i}" data-f="${f}" value="${escapeHtml(String(v ?? ""))}" ${f === "round" ? 'list="imp-rounds"' : 'min="0" step="1"'} ${extra} style="width:${w}px; padding:9px 8px; text-align:center; border-radius:8px; border:1.5px solid var(--border); background:var(--panel); color:var(--text); font-family:var(--font-mono); font-size:14px;">`;
+  $("imp-matches").innerHTML = imp.matches.map((m, i) => `
+    <div style="display:flex; align-items:center; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+      <span style="font-family:var(--font-mono); font-size:12px; color:var(--text-soft); width:26px;">${i + 1}</span>
+      ${inp(i, "round", 130, m.round, 'placeholder="Round"')}
+      <span style="color:var(--text-soft); font-size:12px;">T</span>${inp(i, "a", 54, m.a)}
+      ${inp(i, "sa", 54, m.sa)}<span style="color:var(--text-soft);">-</span>${inp(i, "sb", 54, m.sb)}
+      <span style="color:var(--text-soft); font-size:12px;">T</span>${inp(i, "b", 54, m.b)}
+      <button class="link-btn" data-imp-del-match="${i}" type="button" style="color:var(--danger); font-size:13px;">✕</button>
+    </div>`).join("");
+}
+
+$("imp-tournament").addEventListener("change", (e) => { if (e.target.value) impLoadTournament(e.target.value); });
+document.querySelector('[data-admin-tab="import"]').addEventListener("click", () => { impRefreshTournaments().catch((e) => console.error(e)); });
+
+$("imp-add-team").addEventListener("click", () => { imp.teams.push({ p: [null, null] }); impResetPreview(); impRenderTeams(); });
+$("imp-remove-team").addEventListener("click", () => {
+  const n = imp.teams.length;
+  if (n === 0) return;
+  if (imp.matches.some((m) => Number(m.a) === n || Number(m.b) === n)) { showMsg($("imp-error"), `Team ${n} is used in a match — change that match first.`); return; }
+  imp.teams.pop();
+  impClearMsgs();
+  impResetPreview();
+  impRenderTeams();
+});
+$("imp-add-match").addEventListener("click", () => {
+  const last = imp.matches[imp.matches.length - 1];
+  imp.matches.push({ round: last ? last.round : "", a: "", b: "", sa: "", sb: "" });
+  impResetPreview();
+  impRenderMatches();
+});
+$("imp-matches").addEventListener("input", (e) => {
+  const el = e.target.closest("[data-imp-m]");
+  if (!el) return;
+  imp.matches[Number(el.dataset.impM)][el.dataset.f] = el.value;
+  impResetPreview();
+});
+$("imp-matches").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-imp-del-match]");
+  if (!del) return;
+  imp.matches.splice(Number(del.dataset.impDelMatch), 1);
+  if (imp.matches.length === 0) imp.matches.push({ round: "", a: "", b: "", sa: "", sb: "" });
+  impResetPreview();
+  impRenderMatches();
+});
+
+// builds the list for the engine, with plain-language errors
+function impBuildList() {
+  const errors = [];
+  imp.teams.forEach((tm, i) => {
+    const used = imp.matches.some((m) => Number(m.a) === i + 1 || Number(m.b) === i + 1);
+    if (used && (!tm.p[0] || !tm.p[1])) errors.push(`Team ${i + 1} needs two players.`);
+    if (used && tm.p[0] && tm.p[0] === tm.p[1]) errors.push(`Team ${i + 1}: the two players must be different.`);
+  });
+  const list = [];
+  imp.matches.forEach((m, i) => {
+    const n = i + 1;
+    const a = Number(m.a), b = Number(m.b);
+    const A = imp.teams[a - 1], B = imp.teams[b - 1];
+    if (!Number.isInteger(a) || !A) { errors.push(`Match ${n}: team A number isn't one of your teams.`); return; }
+    if (!Number.isInteger(b) || !B) { errors.push(`Match ${n}: team B number isn't one of your teams.`); return; }
+    if (a === b) { errors.push(`Match ${n}: a team can't play itself.`); return; }
+    if (m.sa === "" || m.sb === "") { errors.push(`Match ${n}: enter both scores.`); return; }
+    list.push({ order: n, label: (m.round || "").trim(), team1: [A.p[0], A.p[1]], team2: [B.p[0], B.p[1]], score1: parseInt(m.sa, 10), score2: parseInt(m.sb, 10) });
+  });
+  return { errors, list };
+}
+
+$("imp-preview-btn").addEventListener("click", async () => {
+  impClearMsgs();
+  const out = $("imp-preview");
+  const { errors, list } = impBuildList();
+  if (errors.length) { out.innerHTML = `<div class="msg error show" style="white-space:pre-line;">Fix this first:\n${errors.map(escapeHtml).join("\n")}</div>`; return; }
+  out.innerHTML = '<span class="spinner"></span> Calculating...';
+  try {
+    const ids = [...new Set(list.flatMap((m) => [...m.team1, ...m.team2]).filter(Boolean))];
+    const players = await fetchPlayersByIds(ids);
+    const calc = computeMatchListPoints(list, new Map(players.map((p) => [p.id, p])));
+    if (!calc.ok) { out.innerHTML = `<div class="msg error show" style="white-space:pre-line;">Can't calculate yet:\n${calc.errors.map(escapeHtml).join("\n")}</div>`; return; }
+    imp.list = calc.matches;
+    const rows = [...calc.players].sort((a, b) => (b.after.rating - b.before.rating) - (a.after.rating - a.before.rating)).map((p) => {
+      const d = p.after.rating - p.before.rating;
+      return `<tr><td>${escapeHtml(p.name)}</td><td>${Math.round(p.before.rating)} → ${Math.round(p.after.rating)}</td>
+        <td style="color:${d >= 0 ? "var(--live)" : "var(--danger)"}; font-family:var(--font-mono); font-weight:700;">${d >= 0 ? "+" : ""}${d.toFixed(1)}</td>
+        <td>${p.after.matchesPlayed - p.before.matchesPlayed}</td></tr>`;
+    }).join("");
+    out.innerHTML = `<p class="sub" style="margin-bottom:6px;">Preview: ${calc.players.length} players, ${calc.matches.length} matches. Nothing has been saved yet.</p>
+      <div style="overflow-x:auto;"><table class="players"><thead><tr><th>Player</th><th>Points</th><th>Change</th><th>Matches</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <button class="btn btn-primary" id="imp-apply-btn" type="button" style="margin-top:14px;">Confirm &amp; add points to all ${calc.players.length} players</button>`;
+  } catch (err) {
+    console.error(err);
+    out.innerHTML = '<div class="msg error show">Something went wrong calculating the preview. Try again.</div>';
+  }
+});
+
+$("imp-preview").addEventListener("click", async (e) => {
+  const btn = e.target.closest("#imp-apply-btn");
+  if (!btn || !imp.list) return;
+  const n = new Set(imp.list.flatMap((m) => [...m.team1, ...m.team2])).size;
+  if (!confirm(`Add the points to all ${n} players now?\n\nIt's all-or-nothing: either every player is updated, or nobody is. You can undo it afterwards.`)) return;
+  btn.disabled = true;
+  btn.textContent = "Saving...";
+  impClearMsgs();
+  try {
+    const res = await applyMatchList(imp.tid, imp.list);
+    const v = await verifyApplied(imp.tid);
+    await impLoadTournament(imp.tid);
+    if (v.ok) showMsg($("imp-success"), `Done ✓ Points were added for ${res.players.length} players. ${v.matchCount} matches and ${v.historyCount} history entries were saved and double-checked.`);
+    else showMsg($("imp-error"), "The points were saved, but the double-check found differences:\n" + v.mismatches.join("\n"));
+  } catch (err) {
+    console.error(err);
+    if (err.code === "validation") showMsg($("imp-error"), "Nothing was changed. Problems found:\n" + err.errors.join("\n"));
+    else showMsg($("imp-error"), "Something went wrong, so NOTHING was changed (the save is all-or-nothing). Try again.\n" + (err.message || ""));
+    btn.disabled = false;
+    btn.textContent = `Confirm & add points to all ${n} players`;
+  }
+});
+
+$("imp-state").addEventListener("click", async (e) => {
+  if (e.target.closest("#imp-verify")) {
+    const out = $("imp-verify-out");
+    out.innerHTML = '<span class="spinner"></span> Checking...';
+    try {
+      const v = await verifyApplied(imp.tid);
+      out.innerHTML = v.ok
+        ? `<div class="msg success show">✓ All ${v.total} players match the saved calculation. ${v.matchCount} matches and ${v.historyCount} history entries found.</div>`
+        : `<div class="msg error show" style="white-space:pre-line;">Differences found:\n${v.mismatches.map(escapeHtml).join("\n")}\n\n(If players have played other matches since, their numbers will naturally differ.)</div>`;
+    } catch (err) {
+      console.error(err);
+      out.innerHTML = '<div class="msg error show">Couldn\'t run the check. Try again.</div>';
+    }
+  } else if (e.target.closest("#imp-undo")) {
+    if (!confirm("Undo this tournament's points?\n\nEvery player goes back to their exact numbers from before, and the matches / history entries it created are removed.")) return;
+    impClearMsgs();
+    try {
+      const res = await revertTournamentPoints(imp.tid);
+      await impLoadTournament(imp.tid);
+      showMsg($("imp-success"), `Undone ✓ ${res.restored} players were restored to their previous points.`);
+    } catch (err) {
+      console.error(err);
+      if (err.code === "validation") showMsg($("imp-error"), "Nothing was changed — it can't be undone safely:\n" + err.errors.join("\n"));
+      else showMsg($("imp-error"), "Something went wrong, so nothing was changed. " + (err.message || ""));
+    }
+  }
 });
 
 async function loadCoinTournamentSelect(selectId) {

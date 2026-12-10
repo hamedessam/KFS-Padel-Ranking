@@ -52,6 +52,7 @@
         <button class="admin-tab-btn" data-admin-tab="requests" type="button">Join Requests</button>
         <button class="admin-tab-btn" data-admin-tab="market" type="button">Market</button>
         <button class="admin-tab-btn" data-admin-tab="rules" type="button">Rules</button>
+        <button class="admin-tab-btn" data-admin-tab="import" type="button">Import</button>
       </div>
 
       <!-- ============ TAB: OVERVIEW ============ -->
@@ -685,6 +686,53 @@
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn btn-ghost btn-sm" id="rules-copy-pin" type="button">Copy the pinned message</button>
             <button class="btn btn-ghost btn-sm" id="rules-copy-picked" type="button">Copy the ticked rules as a message</button>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ============ TAB: IMPORT RESULTS ============ -->
+      <div class="admin-tab-panel hidden" id="admin-tab-import">
+
+        <div class="panel">
+          <h1>Import results</h1>
+          <p class="sub">For a tournament run by someone else, or any format. Enter the teams once (the same player can be in more than one team), then the matches in the order they were played. You see every player's points before anything is saved, it's saved in one go (all or nothing), and it can be undone.</p>
+          <div class="msg error" id="imp-error" style="white-space:pre-line;"></div>
+          <div class="msg success" id="imp-success" style="white-space:pre-line;"></div>
+          <div class="field">
+            <label for="imp-tournament">Tournament <span style="color:var(--text-faint);">(create it first from "Add Tournament")</span></label>
+            <select id="imp-tournament"></select>
+          </div>
+          <div id="imp-state"></div>
+        </div>
+
+        <div id="imp-work">
+          <div class="panel" style="margin-top:16px;">
+            <h1>1. Teams</h1>
+            <p class="sub">Team numbers are what you use in the matches below.</p>
+            <div id="imp-teams"></div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:6px;">
+              <button class="btn btn-ghost btn-sm" id="imp-add-team" type="button">Add team</button>
+              <button class="btn btn-ghost btn-sm" id="imp-remove-team" type="button">Remove last team</button>
+            </div>
+          </div>
+
+          <div class="panel" style="margin-top:16px;">
+            <h1>2. Matches</h1>
+            <p class="sub">In the order they were played (groups first, then knockout). Type the team numbers and the games each team won.</p>
+            <datalist id="imp-rounds">
+              <option value="Group 1"></option><option value="Group 2"></option><option value="Group 3"></option>
+              <option value="Quarter-final"></option><option value="Semi-final"></option><option value="Third place"></option><option value="Final"></option>
+            </datalist>
+            <div id="imp-matches"></div>
+            <button class="btn btn-ghost btn-sm" id="imp-add-match" type="button" style="margin-top:6px;">Add match</button>
+          </div>
+
+          <div class="panel" style="margin-top:16px; margin-bottom:16px;">
+            <h1>3. Check and save</h1>
+            <p class="sub">Nothing is saved until you confirm.</p>
+            <button class="btn btn-primary" id="imp-preview-btn" type="button">Calculate points (preview)</button>
+            <div id="imp-preview" style="margin-top:14px;"></div>
           </div>
         </div>
 

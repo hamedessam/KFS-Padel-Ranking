@@ -759,3 +759,111 @@ export async function revertTournamentPoints(tid) {
     return { restored: entries.length };
   });
 }
+
+
+// ----------------------------------------------------- imported list of matches
+// For a tournament run by someone else (or in any format): just a list of matches
+//   { order, label, team1: [idA, idB], team2: [idC, idD], score1, score2 }
+// A player may appear in several teams / matches (he just can't be on both sides of one match).
+// Points are worked out match after match in the given order, exactly like recording them one by one.
+export function computeMatchListPoints(matches, playersById) {
+  const errors = [];
+  const ordered = [...matches].sort((a, b) => a.order - b.order);
+  if (ordered.length === 0) errors.push("Add at least one match.");
+  ordered.forEach((m, i) => {
+    const n = i + 1;
+    const ids = [...m.team1, ...m.team2];
+    if (ids.some((id) => !id) || new Set(ids).size !== 4) errors.push(`Match ${n}: it needs 4 different players (a player can't be on both sides).`);
+    const valid = Number.isInteger(m.score1) && Number.isInteger(m.score2) && m.score1 >= 0 && m.score2 >= 0 && m.score1 !== m.score2;
+    if (!valid) errors.push(`Match ${n}: enter a valid score (no tie).`);
+  });
+  const ids = [...new Set(ordered.flatMap((m) => [...m.team1, ...m.team2]).filter(Boolean))];
+  const state = new Map();
+  ids.forEach((id) => {
+    const p = playersById.get(id);
+    if (!p) { errors.push(`A player in these matches no longer exists (${id}).`); return; }
+    if (!isRanked(p)) { errors.push(`${p.name || id} has no rank yet — give them a rank first.`); return; }
+    state.set(id, {
+      id, name: p.name || "—",
+      rating: p.ratingPoints, matches: p.matchesPlayed ?? 0, wins: p.wins ?? 0, losses: p.losses ?? 0,
+      start: { rating: p.ratingPoints, matchesPlayed: p.matchesPlayed ?? 0, wins: p.wins ?? 0, losses: p.losses ?? 0 }
+    });
+  });
+  if (errors.length) return { ok: false, errors };
+
+  const history = [];
+  for (const m of ordered) {
+    const toPlayer = (id) => { const s = state.get(id); return { id: s.id, ratingPoints: s.rating, matchesPlayed: s.matches }; };
+    const results = computeMatchPointChanges(m.team1.map(toPlayer), m.team2.map(toPlayer), m.score1, m.score2);
+    results.forEach((r) => {
+      const s = state.get(r.playerId);
+      history.push({ order: m.order, ...r });
+      s.rating = r.ratingAfter; s.matches += 1;
+      if (r.won) s.wins += 1; else s.losses += 1;
+    });
+  }
+  const players = [...state.values()].map((s) => ({
+    id: s.id, name: s.name, before: s.start,
+    after: { rating: s.rating, matchesPlayed: s.matches, wins: s.wins, losses: s.losses }
+  }));
+  return { ok: true, errors: [], players, history, matches: ordered };
+}
+
+// Saves the whole list in ONE transaction (every match, every history entry, every player, or nothing).
+// Uses the same fields as the Results tab, so Verify and Undo (verifyApplied / revertTournamentPoints)
+// work on it too.
+export async function applyMatchList(tid, matches) {
+  const tRef = doc(db, "tournaments", tid);
+  const ids = [...new Set(matches.flatMap((m) => [...m.team1, ...m.team2]))];
+  const finalizeId = `imp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const baseMs = Date.now();
+
+  return runTransaction(db, async (tx) => {
+    const tSnap = await tx.get(tRef);
+    if (!tSnap.exists()) throw new Error("Tournament not found.");
+    if (tSnap.data().pointsApplied) throw new Error("Points were already calculated for this tournament.");
+    const snaps = await Promise.all(ids.map((id) => tx.get(doc(db, "players", id))));
+    const playersById = new Map();
+    snaps.forEach((s, i) => { if (s.exists()) playersById.set(ids[i], { id: ids[i], ...s.data() }); });
+
+    const calc = computeMatchListPoints(matches, playersById);
+    if (!calc.ok) throw Object.assign(new Error(calc.errors.join("\n")), { code: "validation", errors: calc.errors });
+
+    const matchIds = [];
+    const historyIds = [];
+    const refByOrder = new Map();
+    calc.matches.forEach((m) => {
+      const ref = doc(collection(db, "matches"));
+      refByOrder.set(m.order, ref);
+      matchIds.push(ref.id);
+      tx.set(ref, {
+        tournamentId: tid, round: m.label || "", team1: m.team1, team2: m.team2,
+        team1Games: m.score1, team2Games: m.score2, finalizeId,
+        createdAt: Timestamp.fromMillis(baseMs + m.order * 1000)
+      });
+    });
+    calc.history.forEach((h) => {
+      const ref = doc(collection(db, "ratingHistory"));
+      historyIds.push(ref.id);
+      tx.set(ref, {
+        playerId: h.playerId, matchId: refByOrder.get(h.order).id, tournamentId: tid, finalizeId,
+        ratingBefore: h.ratingBefore, opponentAvgRating: h.opponentAvg, expectedScore: h.expectedScore,
+        actualResult: h.actualResult, marginMultiplier: h.marginMultiplier, kFactor: h.kFactor,
+        pointsChange: h.pointsChange, ratingAfter: h.ratingAfter,
+        createdAt: Timestamp.fromMillis(baseMs + h.order * 1000)
+      });
+    });
+    const summaryPlayers = {};
+    calc.players.forEach((p) => {
+      tx.update(doc(db, "players", p.id), {
+        ratingPoints: p.after.rating, matchesPlayed: p.after.matchesPlayed, wins: p.after.wins, losses: p.after.losses
+      });
+      summaryPlayers[p.id] = { name: p.name, before: p.before, after: p.after };
+    });
+    tx.update(tRef, {
+      pointsApplied: true, appliedFinalizeId: finalizeId, appliedAt: serverTimestamp(),
+      appliedMatchIds: matchIds, appliedHistoryIds: historyIds, appliedSummary: summaryPlayers, importedResults: true
+    });
+    return { finalizeId, players: calc.players, matchCount: matchIds.length, historyCount: historyIds.length };
+  });
+}
