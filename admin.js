@@ -861,6 +861,8 @@ async function loadTeamGrid(tournamentId) {
 
     // everyone is pickable; choosing someone who is already on a team asks for confirmation first
     const availablePlayers = allPlayers;
+    const assignedIds = new Set();
+    teams.forEach((tm) => { if (tm.player1Id) assignedIds.add(tm.player1Id); if (tm.player2Id) assignedIds.add(tm.player2Id); });
 
     const teamByNumber = new Map(teams.map((tm) => [tm.teamNumber, tm]));
 
