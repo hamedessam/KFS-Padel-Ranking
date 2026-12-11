@@ -2404,6 +2404,55 @@ $("coin-r-export").addEventListener("click", () => {
   URL.revokeObjectURL(url);
 });
 
+// ---------- every player's coin balance, in one list (reads only the players, not the transactions) ----------
+let coinBalances = null;
+
+$("coin-b-btn").addEventListener("click", async () => {
+  const errEl = $("coin-r-error");
+  hideMsg(errEl);
+  const btn = $("coin-b-btn");
+  btn.disabled = true;
+  btn.textContent = "Loading...";
+  try {
+    const snap = await getDocs(collection(db, "players"));
+    const list = snap.docs.map((d) => {
+      const p = d.data();
+      return { name: p.name || "—", code: p.playerCode || "—", balance: Number(p.coinsBalance) || 0 };
+    }).sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
+    const total = list.reduce((sum, p) => sum + p.balance, 0);
+    coinBalances = { list, total };
+    $("coin-b-body").innerHTML = `
+      <h2 style="font-family:var(--font-display); font-weight:800; font-size:15px; margin:0 0 6px;">All players' balances (${list.length})</h2>
+      <div style="overflow-x:auto;">
+        <table class="players">
+          <thead><tr><th>#</th><th>Player</th><th>Code</th><th>Coins</th></tr></thead>
+          <tbody>${list.map((p, i) => `<tr><td>${i + 1}</td><td>${escapeHtml(p.name)}</td><td class="code">${escapeHtml(p.code)}</td><td><strong>${p.balance}</strong></td></tr>`).join("")}</tbody>
+        </table>
+      </div>
+      <div style="display:flex; justify-content:space-between; padding:9px 0; font-size:13.5px;"><span>Total coins held by all players</span><strong style="font-family:var(--font-mono); color:var(--ball);">${total}</strong></div>`;
+    $("coin-b-body").classList.remove("hidden");
+    $("coin-b-export").classList.remove("hidden");
+  } catch (err) {
+    console.error(err);
+    showMsg(errEl, "Couldn't load the balances. Try again.");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "All players' balances";
+  }
+});
+
+$("coin-b-export").addEventListener("click", () => {
+  if (!coinBalances) return;
+  const rows = [["Player", "Code", "Coins"], ...coinBalances.list.map((p) => [p.name, p.code, p.balance]), [], ["Total", "", coinBalances.total]];
+  const csv = rows.map((row) => row.map(csvEscape).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `padel-x-coin-balances-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+});
+
 // =========================================================================
 // ---------------- Join requests (from the login screen) ----------------
 // One shared read powers both the pending list and the full history table,
