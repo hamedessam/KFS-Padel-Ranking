@@ -94,8 +94,15 @@ async function initGate() {
   }
 
   onAuthStateChanged(auth, (user) => {
-    if (user) {
+    // Only the real admin account opens the panel. A player who is signed in to the app in this
+    // same browser shares the same Firebase session, but is NOT the admin — every admin action
+    // would be refused — so they must see the password form and sign in as the admin instead.
+    if (user && (!data.authUid || user.uid === data.authUid)) {
       enterAdmin();
+      return;
+    }
+    if (user) {
+      gateSub.textContent = "This browser is signed in as a player. Enter the admin password to continue — it will sign that player out of the app here.";
       return;
     }
     // Fallback for the transition period only: already signed in via the
