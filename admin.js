@@ -3584,7 +3584,10 @@ function renderResults() {
         <button class="btn btn-ghost btn-sm" id="rs-verify-btn" type="button">Verify saved points</button>
         <button class="btn btn-danger btn-sm" id="rs-undo-btn" type="button">Undo tournament points</button>
       </div>
-      <div id="rs-verify-out"></div>`;
+      <div id="rs-verify-out"></div>
+      <h2 style="font-family:var(--font-display); font-weight:800; font-size:16px; margin:16px 0 0;">Results image</h2>
+      <p class="sub" style="margin:2px 0 0;">The podium and every player's points, for Instagram.</p>
+      ${rsImageButtonsHtml()}`;
   }
 
   if (fixtures.length === 0) {
@@ -3676,6 +3679,7 @@ $("rs-body").addEventListener("click", (e) => {
   else if (t.closest("[data-cancel-semi]")) { rs.editingSemi = false; renderResults(); }
   else if (t.closest("[data-save-semi]")) rsSaveSemiDraw();
   else if (t.closest("[data-reset-semi]")) rsResetSemiDraw();
+  else if ((el = t.closest("[data-rs-image]"))) makeResultsImage(el.dataset.rsImage);
   else if (t.closest("#rs-preview-btn")) rsPreview();
   else if (t.closest("#rs-apply-btn")) rsApply();
   else if (t.closest("#rs-verify-btn")) rsVerify();
@@ -3953,6 +3957,274 @@ async function rsRemoveThird() {
   });
 }
 
+// ---------------- Results image (Instagram post / story) ----------------
+// Same look as the groups picture: the podium (champions, runner-up, 3rd place) and every player's
+// points after the tournament. Made in the browser (canvas) — nothing is uploaded anywhere.
+function resultsImageData(placement, rows) {
+  const teamNames = (tm) => [tm.player1Id, tm.player2Id].filter(Boolean).map(rsPlayerName).join(" & ");
+  const podium = [];
+  if (placement) {
+    podium.push({ place: 1, label: "CHAMPIONS", teams: [teamNames(placement.champion)] });
+    podium.push({ place: 2, label: "RUNNER-UP", teams: [teamNames(placement.runnerUp)] });
+    const thirds = placement.third ? [placement.third] : (placement.jointThird || []);
+    if (thirds.length) podium.push({ place: 3, label: thirds.length > 1 ? "SHARED 3RD PLACE" : "THIRD PLACE", teams: thirds.map(teamNames) });
+  }
+  const players = rows.map((r) => ({
+    name: r.name || "—",
+    family: playerRankFamily({ ratingPoints: r.after }),
+    tier: tierLabel(tierFromPoints(r.after)),
+    before: Math.round(r.before),
+    after: Math.round(r.after),
+    delta: r.after - r.before
+  })).sort((x, y) => y.delta - x.delta);
+  return { name: rs.tournament.name || "", meta: [rs.tournament.dateLabel, rs.tournament.location].filter(Boolean).join("  ·  "), podium, players };
+}
+
+async function drawResultsImage(canvas, data, format) {
+  if (typeof document !== "undefined" && document.fonts && document.fonts.load) {
+    await Promise.all(["900 40px Cairo", "700 24px Cairo", "600 24px Cairo", "700 22px 'Space Mono'"].map((f) => document.fonts.load(f).catch(() => null)));
+  }
+  const story = format === "story";
+  const W = 1080, H = story ? 1920 : 1350;
+  const SHIFT = story ? 190 : 0; // stories: keep the content away from Instagram's top and bottom bars
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const LIME = "#c9f24c", TEXT = "#f5f3ea", SOFT = "rgba(245,243,234,0.58)", FAINT = "rgba(245,243,234,0.38)", GOLD = "#e3b74e", SILVER = "#b9c2c8", BRONZE = "#b98a5a", RED = "#e0654f";
+  const PLACE_COLOR = { 1: GOLD, 2: SILVER, 3: BRONZE };
+  const round = (x, y, w, h, r) => {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  };
+  const fit = (text, maxW) => {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let s = text;
+    while (s.length > 1 && ctx.measureText(s + "…").width > maxW) s = s.slice(0, -1);
+    return s.trimEnd() + "…";
+  };
+
+  // background: black with a soft lime glow at the top and a faint court outline (same as the groups picture)
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  const glow = ctx.createRadialGradient(W / 2, -60, 40, W / 2, -60, 780);
+  glow.addColorStop(0, "rgba(201,242,76,0.17)");
+  glow.addColorStop(1, "rgba(201,242,76,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(245,243,234,0.07)";
+  ctx.lineWidth = 2;
+  round(22, 22, W - 44, H - 44, 38);
+  ctx.stroke();
+
+  // header
+  ctx.direction = "ltr";
+  ctx.textAlign = "left";
+  ctx.font = "900 58px Cairo, sans-serif";
+  ctx.fillStyle = TEXT;
+  ctx.fillText("PADEL", 64, 114 + SHIFT);
+  const pw = ctx.measureText("PADEL").width;
+  ctx.fillStyle = LIME;
+  ctx.fillText("X", 64 + pw + 4, 114 + SHIFT);
+  ctx.textAlign = "right";
+  ctx.font = "700 24px 'Space Mono', monospace";
+  ctx.fillStyle = LIME;
+  ctx.fillText("FINAL RESULTS", W - 64, 100 + SHIFT);
+  ctx.textAlign = "left";
+  let size = 52;
+  ctx.font = `900 ${size}px Cairo, sans-serif`;
+  while (size > 30 && ctx.measureText(data.name).width > W - 128) { size -= 2; ctx.font = `900 ${size}px Cairo, sans-serif`; }
+  ctx.fillStyle = TEXT;
+  ctx.fillText(data.name, 64, 196 + SHIFT);
+  if (data.meta) {
+    ctx.font = "600 26px Cairo, sans-serif";
+    ctx.fillStyle = SOFT;
+    ctx.fillText(fit(data.meta, W - 128), 64, 238 + SHIFT);
+  }
+
+  const X = 48, CW = W - 96;
+  let y = 276 + SHIFT;
+
+  // podium: champions (wide card), then runner-up and 3rd place side by side
+  const medal = (cx, cy, r, place) => {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = PLACE_COLOR[place];
+    ctx.fill();
+    ctx.fillStyle = "#000";
+    ctx.textAlign = "center";
+    ctx.font = `900 ${Math.round(r * 1.15)}px Cairo, sans-serif`;
+    ctx.fillText(String(place), cx, cy + r * 0.42);
+  };
+  const champ = data.podium.find((p) => p.place === 1);
+  if (champ) {
+    const h = story ? 176 : 150;
+    ctx.fillStyle = "#141414";
+    round(X, y, CW, h, 28);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(227,183,78,0.65)";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    medal(X + 70, y + h / 2, 34, 1);
+    ctx.textAlign = "left";
+    ctx.font = "700 22px 'Space Mono', monospace";
+    ctx.fillStyle = GOLD;
+    ctx.fillText(champ.label, X + 128, y + 46);
+    let fs = 46;
+    ctx.font = `900 ${fs}px Cairo, sans-serif`;
+    while (fs > 26 && ctx.measureText(champ.teams[0]).width > CW - 128 - 36) { fs -= 2; ctx.font = `900 ${fs}px Cairo, sans-serif`; }
+    ctx.fillStyle = TEXT;
+    ctx.fillText(champ.teams[0], X + 128, y + h / 2 + 34);
+    y += h + 14;
+  }
+  const rest = data.podium.filter((p) => p.place !== 1);
+  if (rest.length) {
+    const h = story ? 140 : 118;
+    const w = rest.length === 1 ? CW : (CW - 14) / 2;
+    rest.forEach((p, i) => {
+      const x = X + i * (w + 14);
+      ctx.fillStyle = "#141414";
+      round(x, y, w, h, 24);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(245,243,234,0.09)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      medal(x + 44, y + 40, 22, p.place);
+      ctx.textAlign = "left";
+      ctx.font = "700 18px 'Space Mono', monospace";
+      ctx.fillStyle = PLACE_COLOR[p.place];
+      ctx.fillText(p.label, x + 82, y + 47);
+      ctx.font = "700 24px Cairo, sans-serif";
+      ctx.fillStyle = TEXT;
+      p.teams.slice(0, 2).forEach((tn, ti) => ctx.fillText(fit(tn, w - 56), x + 28, y + 84 + ti * 30));
+    });
+    y += h + 20;
+  }
+
+  // points list: two columns, filled top to bottom (biggest gain first)
+  const players = data.players;
+  const listBottom = H - (story ? 250 : 78);
+  const panelH = listBottom - y;
+  ctx.fillStyle = "#141414";
+  round(X, y, CW, panelH, 28);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(245,243,234,0.09)";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = "left";
+  ctx.font = "700 24px 'Space Mono', monospace";
+  ctx.fillStyle = LIME;
+  ctx.fillText("RATING POINTS", X + 30, y + 46);
+  ctx.textAlign = "right";
+  ctx.font = "600 20px Cairo, sans-serif";
+  ctx.fillStyle = FAINT;
+  ctx.fillText(`${players.length} players`, X + CW - 30, y + 44);
+
+  const emblem = {};
+  for (const f of RANK_FAMILIES) emblem[f] = await svgToImage(rankEmblemSvg(f, "", 26));
+  const rowsPerCol = Math.max(1, Math.ceil(players.length / 2));
+  const listTop = y + 68;
+  const rowH = Math.min(story ? 84 : 78, (panelH - 68 - 18) / rowsPerCol);
+  const twoLine = rowH >= 50;
+  const colW = (CW - 60) / 2;
+  players.forEach((p, i) => {
+    const col = i < rowsPerCol ? 0 : 1;
+    const ri = col === 0 ? i : i - rowsPerCol;
+    const cx = X + 30 + col * (colW + 0);
+    const ry = listTop + ri * rowH;
+    if (ri > 0) {
+      ctx.strokeStyle = "rgba(245,243,234,0.07)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, ry);
+      ctx.lineTo(cx + colW - 24, ry);
+      ctx.stroke();
+    }
+    const mid = ry + rowH / 2;
+    if (p.family) ctx.drawImage(emblem[p.family], cx, mid - 13, 23, 26);
+    const tx = cx + 36;
+    const rightX = cx + colW - 24;
+    // change: lime when up, red when down
+    ctx.textAlign = "right";
+    ctx.font = `700 ${twoLine ? 24 : 21}px 'Space Mono', monospace`;
+    ctx.fillStyle = p.delta >= 0 ? LIME : RED;
+    const deltaText = `${p.delta >= 0 ? "+" : ""}${p.delta.toFixed(1)}`;
+    ctx.fillText(deltaText, rightX, mid + (twoLine ? 8 : 7));
+    const dw = ctx.measureText(deltaText).width;
+    ctx.textAlign = "left";
+    ctx.font = `700 ${twoLine ? 23 : 21}px Cairo, sans-serif`;
+    ctx.fillStyle = TEXT;
+    const nameMax = rightX - dw - 14 - tx - (twoLine ? 0 : 92);
+    ctx.fillText(fit(p.name, nameMax), tx, mid + (twoLine ? -4 : 7));
+    if (twoLine) {
+      ctx.font = "600 17px 'Space Mono', monospace";
+      ctx.fillStyle = p.family ? RANK_COLORS[p.family] : FAINT;
+      ctx.fillText(`${p.before} → ${p.after}  ·  ${p.tier}`, tx, mid + 22);
+    } else {
+      ctx.textAlign = "right";
+      ctx.font = "600 16px 'Space Mono', monospace";
+      ctx.fillStyle = SOFT;
+      ctx.fillText(String(p.after), rightX - dw - 14, mid + 6);
+    }
+  });
+
+  // footer
+  ctx.textAlign = "center";
+  ctx.font = "700 24px 'Space Mono', monospace";
+  ctx.fillStyle = SOFT;
+  ctx.fillText("padelx.me", W / 2, listBottom + (story ? 56 : 46));
+  return canvas;
+}
+
+// Builds the picture from the saved calculation (after confirming) or from the preview (before).
+async function makeResultsImage(format) {
+  const out = $("rs-image-out");
+  if (!out) return;
+  out.innerHTML = '<span class="spinner"></span> Creating the image...';
+  try {
+    const t = rs.tournament;
+    let rows = null;
+    if (t.pointsApplied && t.appliedSummary) {
+      rows = Object.values(t.appliedSummary).map((p) => ({ name: p.name, before: p.before.rating, after: p.after.rating }));
+    } else if (rs.calc) {
+      rows = rs.calc.players.map((p) => ({ name: p.name, before: p.before.rating, after: p.after.rating }));
+    }
+    if (!rows || !rows.length) { out.innerHTML = '<div class="msg error show">Calculate the points first.</div>'; return; }
+    const data = resultsImageData(rs.bracket ? rs.bracket.placement : null, rows);
+    const canvas = document.createElement("canvas");
+    await drawResultsImage(canvas, data, format);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const url = URL.createObjectURL(blob);
+    const fileName = `padel-x-results-${format}-${new Date().toISOString().slice(0, 10)}.png`;
+    out.innerHTML = `<img src="${url}" alt="Results" style="width:100%; max-width:440px; border-radius:14px; border:1px solid var(--border); display:block;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <a class="btn btn-primary btn-sm" href="${url}" download="${fileName}">Download image</a>
+        <button class="btn btn-ghost btn-sm" id="rs-image-share" type="button">Share…</button>
+      </div>
+      <div class="hint" style="margin-top:6px;">${format === "story" ? "1080×1920 — made for an Instagram story." : "1080×1350 — made for an Instagram post."}</div>`;
+    $("rs-image-share").addEventListener("click", async () => {
+      const file = new File([blob], fileName, { type: "image/png" });
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: "Padel X results" }); } catch (e) { /* cancelled */ }
+      } else {
+        showMsg($("rs-error"), "Sharing isn't available in this browser — use Download image.");
+      }
+    });
+  } catch (err) {
+    console.error(err);
+    out.innerHTML = '<div class="msg error show">Something went wrong creating the image. Try again.</div>';
+  }
+}
+
+const rsImageButtonsHtml = () => `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+    <button class="btn btn-ghost btn-sm" data-rs-image="post" type="button">Create image · Post</button>
+    <button class="btn btn-ghost btn-sm" data-rs-image="story" type="button">Create image · Story</button>
+  </div><div id="rs-image-out" style="margin-top:12px;"></div>`;
+
 async function rsPreview() {
   rsClear();
   const out = $("rs-preview");
@@ -3977,7 +4249,9 @@ async function rsPreview() {
         }).join("");
       out.innerHTML = `<p class="sub" style="margin-bottom:6px;">Preview: ${calc.players.length} players, ${calc.matches.length} matches${calc.walkovers ? ` (${calc.walkovers} walkover${calc.walkovers > 1 ? "s" : ""} give no points)` : ""}. Nothing has been saved yet.</p>
         <table class="players"><thead><tr><th>Player</th><th>Points</th><th>Change</th><th>Matches</th></tr></thead><tbody>${rows}</tbody></table>
-        <button class="btn btn-primary" id="rs-apply-btn" type="button" style="margin-top:14px;">Confirm &amp; add points to all ${calc.players.length} players</button>`;
+        <button class="btn btn-primary" id="rs-apply-btn" type="button" style="margin-top:14px;">Confirm &amp; add points to all ${calc.players.length} players</button>
+        <div class="hint" style="margin-top:8px;">Confirming also marks the tournament completed and sets its Champion.</div>
+        ${rsImageButtonsHtml()}`;
     } catch (err) {
       console.error(err);
       out.innerHTML = '<div class="msg error show">Something went wrong calculating the preview. Try again.</div>';
@@ -3995,10 +4269,19 @@ async function rsApply() {
   btn.textContent = "Saving...";
   await rsRun(async () => {
     try {
-      const res = await applyTournamentPoints(rs.tid, rs.fixtures);
+      // the winners of the final become the tournament's Champion, and it is marked completed in the same save
+      const champTeam = rs.bracket && rs.bracket.placement ? rs.bracket.placement.champion : null;
+      const championName = champTeam ? [champTeam.player1Id, champTeam.player2Id].filter(Boolean).map(rsPlayerName).join(" & ") : "";
+      const res = await applyTournamentPoints(rs.tid, rs.fixtures, { status: "completed", championName });
       const v = await verifyApplied(rs.tid);
       await loadResults(rs.tid);
-      if (v.ok) rsOk(`Done ✓ Points were added for ${res.players.length} of ${n} players. ${v.matchCount} matches and ${v.historyCount} history entries were saved and double-checked.`);
+      ["mt-tournament", "tm-tournament", "coin-p-tournament", "coin-a-tournament", "coin-pl-tournament", "rs-tournament"].forEach((selId) => {
+        const sel = $(selId);
+        const opt = sel && [...sel.options].find((o) => o.value === rs.tid);
+        if (opt) opt.textContent = `${rs.tournament.name || "Untitled"} (completed)`;
+      });
+      loadTournaments();
+      if (v.ok) rsOk(`Done ✓ Points were added for ${res.players.length} of ${n} players. ${v.matchCount} matches and ${v.historyCount} history entries were saved and double-checked. The tournament is now completed${championName ? ` — Champion: ${championName}` : ""}.`);
       else rsErr("The points were saved, but the double-check found differences:\n" + v.mismatches.join("\n"));
     } catch (err) {
       console.error(err);

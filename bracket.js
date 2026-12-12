@@ -823,7 +823,8 @@ const near = (a, b) => typeof a === "number" && typeof b === "number" && Math.ab
 // Writes the points for the WHOLE tournament in one transaction: either every
 // player, match and history entry is saved, or nothing is. The players are
 // re-read inside the transaction, so it can never use stale ratings.
-export async function applyTournamentPoints(tid, fixtures) {
+// extra (optional): extra fields to save on the tournament in the SAME transaction (used to mark it completed + set the champion).
+export async function applyTournamentPoints(tid, fixtures, extra = null) {
   const tRef = doc(db, "tournaments", tid);
   const ids = fixturePlayerIds(fixtures);
   const finalizeId = `fin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -871,9 +872,13 @@ export async function applyTournamentPoints(tid, fixtures) {
       });
       summaryPlayers[p.id] = { name: p.name, before: p.before, after: p.after };
     });
+    const completion = extra && extra.status
+      ? { status: extra.status, championName: extra.championName || "", completedByPoints: true, statusBeforePoints: tSnap.data().status || "upcoming", championBeforePoints: tSnap.data().championName || "" }
+      : {};
     tx.update(tRef, {
       pointsApplied: true, appliedFinalizeId: finalizeId, appliedAt: serverTimestamp(),
-      appliedMatchIds: matchIds, appliedHistoryIds: historyIds, appliedSummary: summaryPlayers
+      appliedMatchIds: matchIds, appliedHistoryIds: historyIds, appliedSummary: summaryPlayers,
+      ...completion
     });
     return { finalizeId, players: calc.players, matchCount: matchIds.length, historyCount: historyIds.length };
   });
@@ -939,9 +944,14 @@ export async function revertTournamentPoints(tid) {
     });
     (t.appliedMatchIds || []).forEach((mid) => tx.delete(doc(db, "matches", mid)));
     (t.appliedHistoryIds || []).forEach((hid) => tx.delete(doc(db, "ratingHistory", hid)));
+    // if the points calculation marked the tournament completed, put its status and champion back
+    const undoCompletion = t.completedByPoints
+      ? { status: t.statusBeforePoints || "upcoming", championName: t.championBeforePoints || "", completedByPoints: null, statusBeforePoints: null, championBeforePoints: null }
+      : {};
     tx.update(tRef, {
       pointsApplied: false, appliedFinalizeId: null, appliedAt: null,
-      appliedMatchIds: null, appliedHistoryIds: null, appliedSummary: null
+      appliedMatchIds: null, appliedHistoryIds: null, appliedSummary: null,
+      ...undoCompletion
     });
     return { restored: entries.length };
   });
