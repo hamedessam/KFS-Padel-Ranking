@@ -2786,40 +2786,6 @@ async function findSimilarNamedPlayers(name) {
 }
 
 // =========================================================================
-// ---------------- Convert old KFS-n codes to PX-n (one-off, all players at once) ----------------
-$("cc-btn").addEventListener("click", async () => {
-  const errEl = $("cc-error"), okEl = $("cc-success"), btn = $("cc-btn");
-  hideMsg(errEl); hideMsg(okEl);
-  btn.disabled = true;
-  try {
-    const snap = await getDocs(collection(db, "players"));
-    const taken = new Set(snap.docs.map((d) => d.data().playerCode));
-    const todo = [];
-    const clashes = [];
-    snap.docs.forEach((d) => {
-      const m = /^KFS-(\d+)$/.exec(d.data().playerCode || "");
-      if (!m) return;
-      const next = `PX-${m[1]}`;
-      if (taken.has(next)) clashes.push(`${d.data().playerCode} (${d.data().name || "—"}) — ${next} is already used`);
-      else todo.push({ ref: d.ref, next });
-    });
-    if (clashes.length) { showMsg(errEl, "Nothing was changed. These codes clash:\n" + clashes.join("\n")); return; }
-    if (!todo.length) { showMsg(okEl, "Nothing to convert — no KFS codes left."); return; }
-    if (!confirm(`Change ${todo.length} player code(s) from KFS-n to PX-n now?`)) return;
-    for (let i = 0; i < todo.length; i += 400) {
-      const batch = writeBatch(db);
-      todo.slice(i, i + 400).forEach((x) => batch.update(x.ref, { playerCode: x.next }));
-      await batch.commit();
-    }
-    showMsg(okEl, `Done — ${todo.length} code(s) are now PX-…`);
-  } catch (err) {
-    console.error(err);
-    showMsg(errEl, "Something went wrong. Check the Players list and try again.");
-  } finally {
-    btn.disabled = false;
-  }
-});
-
 // ---------------- Available codes (gaps left by deleted players) ----------------
 // The sequence itself never rewinds or reuses numbers automatically — this
 // is purely a reference list so gaps left by deletions aren't invisible.
