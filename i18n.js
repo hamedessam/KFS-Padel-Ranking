@@ -145,7 +145,7 @@ const translations = {
     team_label: "تيم",
     // leaderboard
     leaderboard_title: "الترتيب العام",
-    leaderboard_sub: "ترتيب كل لاعيبة KFS حسب النقط.",
+    leaderboard_sub: "ترتيب كل لاعيبة PX حسب النقط.",
     your_rank: "ترتيبك",
     you_suffix: "(انت)",
     leaderboard_err: "حصل خطأ في تحميل الترتيب.",
@@ -374,7 +374,7 @@ const translations = {
     team_slot_player2: "Player 2",
     team_label: "Team",
     leaderboard_title: "Leaderboard",
-    leaderboard_sub: "Every KFS player, ranked by rating points.",
+    leaderboard_sub: "Every PX player, ranked by rating points.",
     your_rank: "Your rank",
     you_suffix: "(you)",
     leaderboard_err: "Couldn't load the leaderboard.",

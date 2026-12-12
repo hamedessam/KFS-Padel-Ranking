@@ -281,6 +281,14 @@
           <div class="hint hidden" id="available-codes-empty">No available codes — every code issued so far is currently in use.</div>
         </div>
 
+        <div class="panel" style="margin-top:16px;">
+          <h1>Convert old codes (KFS → PX)</h1>
+          <p class="sub">Changes every player's code from KFS-n to PX-n with the same number (KFS-007 becomes PX-007). Passwords and logins are not affected. Do it once; running it again does nothing.</p>
+          <div class="msg error" id="cc-error"></div>
+          <div class="msg success" id="cc-success"></div>
+          <button class="btn btn-primary btn-sm" id="cc-btn" type="button">Convert all KFS codes to PX</button>
+        </div>
+
         <div class="panel hidden" id="reset-credentials-card" style="margin-top:16px;">
           <h1>New password</h1>
           <p class="sub">Send this to the player — the old password stops working now.</p>
@@ -346,7 +354,7 @@
           <form id="edit-code-form">
             <div class="field">
               <label for="ec-code">New code</label>
-              <input type="text" id="ec-code" required placeholder="e.g. KFS-002 or just 2">
+              <input type="text" id="ec-code" required placeholder="e.g. PX-002 or just 2">
             </div>
             <button type="submit" class="btn btn-primary" id="ec-btn">Save code</button>
           </form>

@@ -2226,6 +2226,8 @@ function hideMsg(el) {
 }
 
 // ---------------- data ----------------
+// Last moment the old KFS-n codes still log in: end of Sat 19 Dec 2026, Cairo time.
+const LEGACY_CODE_UNTIL = Date.parse("2026-12-19T23:59:59+02:00");
 async function findPlayerByCode(code) {
   const q = query(collection(db, "players"), where("playerCode", "==", code), limit(1));
   const snap = await getDocs(q);
@@ -2358,7 +2360,14 @@ $("login-form").addEventListener("submit", async (e) => {
   btn.textContent = t("login_signing_in");
 
   try {
-    const player = await findPlayerByCode(codeRaw);
+    // Codes changed from KFS-n to PX-n. Until LEGACY_CODE_UNTIL, typing either one works (and it works
+    // whether or not the admin has already converted that player's stored code); after that only PX- works.
+    const tryCodes = [codeRaw];
+    const m = codeRaw.match(/^(KFS|PX)-(\d+)$/);
+    if (m && m[1] === "KFS" && Date.now() < LEGACY_CODE_UNTIL) tryCodes.push(`PX-${m[2]}`);
+    if (m && m[1] === "PX" && Date.now() < LEGACY_CODE_UNTIL) tryCodes.push(`KFS-${m[2]}`);
+    let player = null;
+    for (const c of tryCodes) { player = await findPlayerByCode(c); if (player) break; }
     if (!player) {
       showMsg(errEl, t("login_err_no_code"));
       return;

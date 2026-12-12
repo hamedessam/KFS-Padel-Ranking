@@ -21,9 +21,9 @@ export function generatePassword(len = 8) {
   return out;
 }
 
-// Generates a player code like KFS-461 given a running sequence number
+// Generates a player code like PX-461 given a running sequence number
 export function playerCodeFromSeq(seq) {
-  return `KFS-${String(seq).padStart(3, "0")}`;
+  return `PX-${String(seq).padStart(3, "0")}`;
 }
 
 import { getLang } from "./i18n.js";
