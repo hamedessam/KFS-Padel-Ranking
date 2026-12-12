@@ -3969,14 +3969,19 @@ function resultsImageData(placement, rows) {
     const thirds = placement.third ? [placement.third] : (placement.jointThird || []);
     if (thirds.length) podium.push({ place: 3, label: thirds.length > 1 ? "SHARED 3RD PLACE" : "THIRD PLACE", teams: thirds.map(teamNames) });
   }
+  // position of a tier on the ladder (bronze_1 ... elite) so a promotion / drop can be told apart
+  const tierPos = (pts) => { const [f, l] = tierFromPoints(pts).split("_"); return RANK_FAMILIES.indexOf(f) * 10 + (Number(l) || 0); };
   const players = rows.map((r) => ({
     name: r.name || "—",
     family: playerRankFamily({ ratingPoints: r.after }),
     tier: tierLabel(tierFromPoints(r.after)),
+    move: Math.sign(tierPos(r.after) - tierPos(r.before)), // 1 = moved up a tier, -1 = dropped, 0 = same tier
     before: Math.round(r.before),
     after: Math.round(r.after),
     delta: r.after - r.before
   })).sort((x, y) => y.delta - x.delta);
+  players.promoted = players.filter((p) => p.move > 0).length;
+  players.dropped = players.filter((p) => p.move < 0).length;
   return { name: rs.tournament.name || "", meta: [rs.tournament.dateLabel, rs.tournament.location].filter(Boolean).join("  ·  "), podium, players };
 }
 
@@ -4122,7 +4127,8 @@ async function drawResultsImage(canvas, data, format) {
   ctx.textAlign = "right";
   ctx.font = "600 20px Cairo, sans-serif";
   ctx.fillStyle = FAINT;
-  ctx.fillText(`${players.length} players`, X + CW - 30, y + 44);
+  const moves = [players.promoted ? `▲ ${players.promoted} promoted` : "", players.dropped ? `▼ ${players.dropped} dropped` : ""].filter(Boolean).join("   ");
+  ctx.fillText(moves || `${players.length} players`, X + CW - 30, y + 44);
 
   const emblem = {};
   for (const f of RANK_FAMILIES) emblem[f] = await svgToImage(rankEmblemSvg(f, "", 26));
@@ -4159,12 +4165,35 @@ async function drawResultsImage(canvas, data, format) {
     ctx.font = `700 ${twoLine ? 23 : 21}px Cairo, sans-serif`;
     ctx.fillStyle = TEXT;
     const nameMax = rightX - dw - 14 - tx - (twoLine ? 0 : 92);
-    ctx.fillText(fit(p.name, nameMax), tx, mid + (twoLine ? -4 : 7));
+    const shownName = fit(p.name, nameMax - (twoLine ? 0 : 22));
+    ctx.fillText(shownName, tx, mid + (twoLine ? -4 : 7));
+    const tri = (x, ty, up, color, s) => {
+      ctx.beginPath();
+      if (up) { ctx.moveTo(x, ty + s); ctx.lineTo(x + s * 1.1, ty + s); ctx.lineTo(x + s * 0.55, ty); }
+      else { ctx.moveTo(x, ty); ctx.lineTo(x + s * 1.1, ty); ctx.lineTo(x + s * 0.55, ty + s); }
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    };
     if (twoLine) {
       ctx.font = "600 17px 'Space Mono', monospace";
       ctx.fillStyle = p.family ? RANK_COLORS[p.family] : FAINT;
-      ctx.fillText(`${p.before} → ${p.after}  ·  ${p.tier}`, tx, mid + 22);
+      const pre = `${p.before} → ${p.after}  ·  `;
+      ctx.fillText(pre, tx, mid + 22);
+      const px = tx + ctx.measureText(pre).width;
+      if (p.move !== 0) {
+        // the tier changed: show the arrow and the NEW tier in lime (up) or red (down)
+        tri(px, mid + 10, p.move > 0, p.move > 0 ? LIME : RED, 12);
+        ctx.fillStyle = p.move > 0 ? LIME : RED;
+        ctx.fillText(p.tier, px + 18, mid + 22);
+      } else {
+        ctx.fillText(p.tier, px, mid + 22);
+      }
     } else {
+      if (p.move !== 0) {
+        ctx.font = `700 21px Cairo, sans-serif`;
+        tri(tx + ctx.measureText(shownName).width + 8, mid - 1, p.move > 0, p.move > 0 ? LIME : RED, 11);
+      }
       ctx.textAlign = "right";
       ctx.font = "600 16px 'Space Mono', monospace";
       ctx.fillStyle = SOFT;
