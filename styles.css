@@ -1591,12 +1591,14 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 
 
 /* Protection (profile): a short line inside the rank card */
-.prot-line { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 11.5px; color: var(--text-soft); }
+.prot-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 5px; font-size: 11.5px; color: var(--text-soft); }
 .prot-pill {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px;
   color: var(--rank, var(--ball)); font-weight: 700;
   background: color-mix(in srgb, var(--rank, var(--ball)) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--rank, var(--ball)) 40%, transparent);
 }
-.prot-pill b, .prot-line-txt b { font-family: var(--font-mono); direction: ltr; unicode-bidi: isolate; }
-.prot-line-txt b { color: var(--text); font-weight: 400; font-size: 12px; }
+.prot-pill b { font-family: var(--font-mono); direction: ltr; unicode-bidi: isolate; }
+/* the "actual points" badge: same shape as the protection badge, but neutral so protection stays the highlight */
+.prot-pill-actual { color: #cfcfc6; background: rgba(255,255,255,.05); border-color: rgba(255,255,255,.16); font-weight: 600; }
+.prot-pill-actual b { font-weight: 600; }
