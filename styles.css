@@ -1588,3 +1588,39 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
   padding-block: 0 14px; padding-inline-start: 46px; padding-inline-end: 14px;
   font-size: 13px; line-height: 1.9; color: var(--text-soft); white-space: pre-line;
 }
+
+
+/* Protection card (profile): earned points + the protection part, shown as one two-tone bar */
+.prot-card {
+  position: relative; overflow: hidden;
+  margin-top: 8px; padding: 14px 16px 12px;
+  background: linear-gradient(160deg, var(--panel), #0d0d0d);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+}
+.prot-card::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--rank, var(--ball)), transparent); opacity: .8;
+}
+.prot-head { display: flex; align-items: center; gap: 8px; }
+.prot-ico { display: inline-flex; color: var(--rank, var(--ball)); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--rank, var(--ball)) 55%, transparent)); }
+.prot-title { font-size: 13px; font-weight: 700; flex: 1; }
+.prot-plus { font-family: var(--font-mono); font-size: 22px; font-weight: 700; color: var(--rank, var(--ball)); line-height: 1;  direction: ltr; unicode-bidi: isolate; }
+.prot-bar { display: flex; gap: 3px; height: 10px; margin: 12px 0 8px; }
+.prot-bar > span { display: block; height: 100%; border-radius: 5px; min-width: 6%; }
+.prot-base { background: rgba(245,243,234,.22); }
+.prot-extra {
+  position: relative; overflow: hidden;
+  background: repeating-linear-gradient(135deg, var(--rank, var(--ball)) 0 5px, color-mix(in srgb, var(--rank, var(--ball)) 55%, #000) 5px 10px);
+}
+.prot-extra::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%);
+  transform: translateX(-120%); animation: rankShine 5s ease-in-out infinite;
+}
+.prot-foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-soft); }
+.prot-foot em { font-style: normal; }
+.prot-foot b { font-family: var(--font-mono); color: var(--text); margin-inline-start: 4px;  direction: ltr; unicode-bidi: isolate; }
+.prot-hint { font-size: 11px; color: var(--text-soft); margin-top: 8px; line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) { .prot-extra::after { animation: none; display: none; } }
