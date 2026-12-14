@@ -196,22 +196,33 @@ function refreshProfileDisplay(player) {
   $("cp-username").value = player.playerCode || ""; // lets the phone's password manager update the saved password after a change
 }
 
-// Protection: players who got a protection top-up see "actual + protection = total" on their profile (and others see it on theirs).
-// ratingPoints is always the total; bonusPoints is the protection part of it.
+// Protection: players who got a protection top-up show a small medal in the profile header (tap = the breakdown) and a
+// short line in the rank card. ratingPoints is always the total; bonusPoints is the protection part of it.
 function fillProtection(pfx, player) {
   const bonus = Math.max(0, player.bonusPoints ?? 0);
-  const box = $(`${pfx}-prot`);
-  box.classList.toggle("hidden", !(bonus > 0.05 && isRanked(player)));
-  if (!(bonus > 0.05)) return;
+  const show = bonus > 0.05 && isRanked(player);
+  $(`${pfx}-prot`).classList.toggle("hidden", !show);
+  $(`${pfx}-prot-line`).classList.toggle("hidden", !show);
+  $(`${pfx}-prot`).querySelector(".prot-pop").classList.add("hidden");
+  if (!show) return;
   const total = player.ratingPoints ?? 0;
-  $(`${pfx}-prot-actual`).textContent = Math.round(total - bonus);
-  $(`${pfx}-prot-bonus`).textContent = `+${Math.round(bonus)}`;
+  const b = `+${Math.round(bonus)}`;
+  const actual = Math.round(total - bonus);
+  $(`${pfx}-prot-bonus`).textContent = b;
+  $(`${pfx}-prot-pbonus`).textContent = b;
+  $(`${pfx}-prot-pill`).textContent = b;
+  $(`${pfx}-prot-actual`).textContent = actual;
+  $(`${pfx}-prot-lineact`).textContent = actual;
   $(`${pfx}-prot-total`).textContent = Math.round(total);
-  // the bar: how much of the total is earned (solid) and how much is protection (striped, with a soft shine)
-  const share = Math.min(42, Math.max(28, (bonus / Math.max(total, 1)) * 100));
-  $(`${pfx}-prot-basebar`).style.flexBasis = `${100 - share}%`;
-  $(`${pfx}-prot-extrabar`).style.flexBasis = `${share}%`;
 }
+// tap the medal to open / close its breakdown; a tap anywhere else closes it
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest(".prot-medal");
+  document.querySelectorAll(".prot-pop").forEach((pop) => {
+    const mine = btn && pop.parentElement === btn.parentElement;
+    pop.classList.toggle("hidden", !(mine && pop.classList.contains("hidden")));
+  });
+});
 
 // Login entry point: updates the display AND navigates into the app.
 function renderProfile(player) {

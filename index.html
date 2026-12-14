@@ -313,6 +313,16 @@
               <span data-i18n="profile_change_photo">Change photo</span>
             </button>
           </div>
+          <div class="prot-medal-wrap hidden" id="pf-prot">
+            <button class="prot-medal" type="button" aria-label="Protection"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v5.7c0 4.6 3.1 8.3 7.5 10.3 4.4-2 7.5-5.7 7.5-10.3V5.5L12 2.5z"/><path d="M8.6 12.2l2.5 2.5 4.4-4.9"/></svg><b id="pf-prot-bonus">+0</b></button>
+            <small data-i18n="prot_label">Protection</small>
+            <div class="prot-pop hidden">
+              <div class="prot-row"><span data-i18n="prot_actual">Actual points</span><b id="pf-prot-actual">0</b></div>
+              <div class="prot-row"><span data-i18n="prot_label">Protection</span><b id="pf-prot-pbonus">+0</b></div>
+              <div class="prot-row tot"><span data-i18n="prot_total">Total</span><b id="pf-prot-total">0</b></div>
+              <div class="prot-hint" data-i18n="prot_hint">Protection: reaching the last rounds never costs you points.</div>
+            </div>
+          </div>
         </div>
 
         <div class="badge-row" id="pf-badges"></div>
@@ -322,6 +332,7 @@
           <div class="tier-info">
             <div class="tier-name" id="pf-tier-name">—</div>
             <div class="tier-points" id="pf-points">— pts</div>
+            <div class="prot-line hidden" id="pf-prot-line"><span class="prot-pill"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v5.7c0 4.6 3.1 8.3 7.5 10.3 4.4-2 7.5-5.7 7.5-10.3V5.5L12 2.5z"/><path d="M8.6 12.2l2.5 2.5 4.4-4.9"/></svg><b id="pf-prot-pill">+0</b></span><span class="prot-line-txt"><span data-i18n="prot_actual">Actual points</span> <b id="pf-prot-lineact">0</b></span></div>
             <div class="rank-progress hidden" id="pf-progress"><div class="rank-progress-bar"><span id="pf-progress-fill"></span></div><div class="rank-progress-text" id="pf-progress-text"></div></div>
           </div>
         </div>
@@ -345,18 +356,6 @@
           </div>
         </div>
 
-        <div class="prot-card hidden" id="pf-prot">
-          <div class="prot-top">
-            <span class="prot-ico"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v5.7c0 4.6 3.1 8.3 7.5 10.3 4.4-2 7.5-5.7 7.5-10.3V5.5L12 2.5z"/><path d="M8.6 12.2l2.5 2.5 4.4-4.9"/></svg></span>
-            <div class="prot-ttl"><span data-i18n="prot_label">Protection</span><small data-i18n="prot_sub">Reached the last rounds</small></div>
-            <div class="prot-tot"><b id="pf-prot-total">0</b><em data-i18n="prot_total">Total</em></div>
-          </div>
-          <div class="prot-bar">
-            <span class="prot-base" id="pf-prot-basebar"><b id="pf-prot-actual">0</b><em data-i18n="prot_actual">Actual points</em></span>
-            <span class="prot-extra" id="pf-prot-extrabar"><b id="pf-prot-bonus">+0</b><em data-i18n="prot_label">Protection</em></span>
-          </div>
-          <div class="prot-hint" data-i18n="prot_hint">Protection: reaching the last rounds never costs you points.</div>
-        </div>
 
         <div class="my-rank-strip" id="pf-member-since-strip">
           <span data-i18n="profile_member_since">Member since</span>
@@ -468,6 +467,16 @@
           <div class="avatar-wrap"><div class="avatar avatar-xl" id="pv-avatar">?</div><span class="team-chip hidden" id="pv-team-chip">X</span></div>
           <div class="profile-name" id="pv-name" style="font-size:20px; margin-top:8px;">—</div>
           <div class="profile-code" id="pv-code">—</div>
+          <div class="prot-medal-wrap hidden pv-corner" id="pv-prot">
+            <button class="prot-medal" type="button" aria-label="Protection"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v5.7c0 4.6 3.1 8.3 7.5 10.3 4.4-2 7.5-5.7 7.5-10.3V5.5L12 2.5z"/><path d="M8.6 12.2l2.5 2.5 4.4-4.9"/></svg><b id="pv-prot-bonus">+0</b></button>
+            <small data-i18n="prot_label">Protection</small>
+            <div class="prot-pop hidden">
+              <div class="prot-row"><span data-i18n="prot_actual">Actual points</span><b id="pv-prot-actual">0</b></div>
+              <div class="prot-row"><span data-i18n="prot_label">Protection</span><b id="pv-prot-pbonus">+0</b></div>
+              <div class="prot-row tot"><span data-i18n="prot_total">Total</span><b id="pv-prot-total">0</b></div>
+              <div class="prot-hint" data-i18n="prot_hint">Protection: reaching the last rounds never costs you points.</div>
+            </div>
+          </div>
         </div>
 
         <div class="badge-row" id="pv-badges" style="justify-content:center;"></div>
@@ -477,6 +486,7 @@
           <div class="tier-info">
             <div class="tier-name" id="pv-tier-name">—</div>
             <div class="tier-points" id="pv-points">— pts</div>
+            <div class="prot-line hidden" id="pv-prot-line"><span class="prot-pill"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v5.7c0 4.6 3.1 8.3 7.5 10.3 4.4-2 7.5-5.7 7.5-10.3V5.5L12 2.5z"/><path d="M8.6 12.2l2.5 2.5 4.4-4.9"/></svg><b id="pv-prot-pill">+0</b></span><span class="prot-line-txt"><span data-i18n="prot_actual">Actual points</span> <b id="pv-prot-lineact">0</b></span></div>
             <div class="rank-progress hidden" id="pv-progress"><div class="rank-progress-bar"><span id="pv-progress-fill"></span></div><div class="rank-progress-text" id="pv-progress-text"></div></div>
           </div>
         </div>
@@ -495,18 +505,6 @@
         <div class="my-rank-strip" style="margin-top:8px;">
           <span data-i18n="pv_rank_label">Leaderboard rank</span>
           <strong id="pv-rank-value">—</strong>
-        </div>
-        <div class="prot-card hidden" id="pv-prot">
-          <div class="prot-top">
-            <span class="prot-ico"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 4.5 5.5v5.7c0 4.6 3.1 8.3 7.5 10.3 4.4-2 7.5-5.7 7.5-10.3V5.5L12 2.5z"/><path d="M8.6 12.2l2.5 2.5 4.4-4.9"/></svg></span>
-            <div class="prot-ttl"><span data-i18n="prot_label">Protection</span><small data-i18n="prot_sub">Reached the last rounds</small></div>
-            <div class="prot-tot"><b id="pv-prot-total">0</b><em data-i18n="prot_total">Total</em></div>
-          </div>
-          <div class="prot-bar">
-            <span class="prot-base" id="pv-prot-basebar"><b id="pv-prot-actual">0</b><em data-i18n="prot_actual">Actual points</em></span>
-            <span class="prot-extra" id="pv-prot-extrabar"><b id="pv-prot-bonus">+0</b><em data-i18n="prot_label">Protection</em></span>
-          </div>
-          <div class="prot-hint" data-i18n="prot_hint">Protection: reaching the last rounds never costs you points.</div>
         </div>
         <div class="my-rank-strip" style="margin-top:8px;">
           <span data-i18n="profile_side_label">Playing side</span>
