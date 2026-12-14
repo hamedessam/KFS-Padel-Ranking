@@ -1590,37 +1590,50 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 }
 
 
-/* Protection card (profile): earned points + the protection part, shown as one two-tone bar */
+/* Protection card (profile): total on top, then one bar whose two parts are labelled — what you earned and what protection added */
 .prot-card {
   position: relative; overflow: hidden;
-  margin-top: 8px; padding: 14px 16px 12px;
-  background: linear-gradient(160deg, var(--panel), #0d0d0d);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  margin: 12px 0 16px; padding: 14px 14px 12px;
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--rank, var(--ball)) 14%, transparent), transparent 60%),
+    linear-gradient(160deg, var(--panel), #0d0d0d);
+  border: 1px solid color-mix(in srgb, var(--rank, var(--ball)) 28%, var(--border));
+  border-radius: var(--radius);
   color: var(--text);
 }
-.prot-card::before {
-  content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
-  background: linear-gradient(90deg, transparent, var(--rank, var(--ball)), transparent); opacity: .8;
+.prot-top { display: flex; align-items: center; gap: 10px; }
+.prot-ico {
+  flex: none; width: 42px; height: 42px; display: grid; place-items: center;
+  color: var(--rank, var(--ball));
+  background: color-mix(in srgb, var(--rank, var(--ball)) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rank, var(--ball)) 40%, transparent);
+  border-radius: 12px;
+  box-shadow: 0 0 18px color-mix(in srgb, var(--rank, var(--ball)) 25%, transparent);
 }
-.prot-head { display: flex; align-items: center; gap: 8px; }
-.prot-ico { display: inline-flex; color: var(--rank, var(--ball)); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--rank, var(--ball)) 55%, transparent)); }
-.prot-title { font-size: 13px; font-weight: 700; flex: 1; }
-.prot-plus { font-family: var(--font-mono); font-size: 22px; font-weight: 700; color: var(--rank, var(--ball)); line-height: 1;  direction: ltr; unicode-bidi: isolate; }
-.prot-bar { display: flex; gap: 3px; height: 10px; margin: 12px 0 8px; }
-.prot-bar > span { display: block; height: 100%; border-radius: 5px; min-width: 6%; }
-.prot-base { background: rgba(245,243,234,.22); }
+.prot-ttl { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; font-weight: 700; }
+.prot-ttl small { font-size: 11px; font-weight: 400; color: var(--text-soft); margin-top: 2px; }
+.prot-tot { text-align: end; line-height: 1; }
+.prot-tot b { display: block; font-family: var(--font-mono); font-size: 26px; font-weight: 700; direction: ltr; unicode-bidi: isolate; }
+.prot-tot em { font-style: normal; font-size: 10px; color: var(--text-soft); letter-spacing: .04em; }
+.prot-bar { display: flex; gap: 4px; height: 44px; margin-top: 14px; }
+.prot-bar > span {
+  display: flex; flex-direction: column; justify-content: center; padding: 0 12px;
+  border-radius: 10px; min-width: 0; overflow: hidden; position: relative; white-space: nowrap;
+}
+.prot-bar b { align-self: flex-start; font-family: var(--font-mono); font-size: 16px; font-weight: 700; line-height: 1.1; direction: ltr; unicode-bidi: isolate; }
+.prot-bar em { font-style: normal; font-size: 10px; line-height: 1.3; opacity: .8; }
+.prot-base {
+  background: linear-gradient(180deg, rgba(245,243,234,.16), rgba(245,243,234,.07));
+  border: 1px solid rgba(245,243,234,.14);
+}
 .prot-extra {
-  position: relative; overflow: hidden;
-  background: repeating-linear-gradient(135deg, var(--rank, var(--ball)) 0 5px, color-mix(in srgb, var(--rank, var(--ball)) 55%, #000) 5px 10px);
+  color: #0a0a0a;
+  background: repeating-linear-gradient(135deg, var(--rank, var(--ball)) 0 6px, color-mix(in srgb, var(--rank, var(--ball)) 80%, #fff) 6px 12px);
 }
 .prot-extra::after {
   content: ""; position: absolute; inset: 0;
-  background: linear-gradient(110deg, transparent 35%, rgba(255,255,255,.35) 50%, transparent 65%);
-  transform: translateX(-120%); animation: rankShine 5s ease-in-out infinite;
+  background: linear-gradient(110deg, transparent 35%, rgba(255,255,255,.4) 50%, transparent 65%);
+  transform: translateX(-120%); animation: rankShine 5s ease-in-out infinite; pointer-events: none;
 }
-.prot-foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-soft); }
-.prot-foot em { font-style: normal; }
-.prot-foot b { font-family: var(--font-mono); color: var(--text); margin-inline-start: 4px;  direction: ltr; unicode-bidi: isolate; }
-.prot-hint { font-size: 11px; color: var(--text-soft); margin-top: 8px; line-height: 1.5; }
+.prot-hint { font-size: 11px; color: var(--text-soft); margin-top: 10px; line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) { .prot-extra::after { animation: none; display: none; } }

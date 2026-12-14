@@ -208,7 +208,7 @@ function fillProtection(pfx, player) {
   $(`${pfx}-prot-bonus`).textContent = `+${Math.round(bonus)}`;
   $(`${pfx}-prot-total`).textContent = Math.round(total);
   // the bar: how much of the total is earned (solid) and how much is protection (striped, with a soft shine)
-  const share = Math.min(40, Math.max(6, (bonus / Math.max(total, 1)) * 100));
+  const share = Math.min(42, Math.max(28, (bonus / Math.max(total, 1)) * 100));
   $(`${pfx}-prot-basebar`).style.flexBasis = `${100 - share}%`;
   $(`${pfx}-prot-extrabar`).style.flexBasis = `${share}%`;
 }
