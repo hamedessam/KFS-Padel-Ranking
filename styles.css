@@ -1599,4 +1599,4 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
   border: 1px solid color-mix(in srgb, var(--rank, var(--ball)) 40%, transparent);
 }
 .prot-pill b, .prot-line-txt b { font-family: var(--font-mono); direction: ltr; unicode-bidi: isolate; }
-.prot-line-txt b { color: var(--text); }
+.prot-line-txt b { color: var(--text); font-weight: 400; font-size: 12px; }
