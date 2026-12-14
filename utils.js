@@ -395,3 +395,47 @@ export function titleCounts(finals) {
   });
   return map;
 }
+
+// ---------------- usage statistics (tracker.js writes, admin Stats tab reads) ----------------
+// "YYYY-MM-DD" in Egypt time, so one tracked day = one Egyptian day on every device.
+const CAIRO_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" });
+export function cairoDay(d = new Date()) { return CAIRO_DAY.format(d); }
+
+// docs = the usageStats documents' data (one per player per day). Pure function.
+// Returns everything the Stats tab shows, already summed.
+export function aggregateUsage(docs) {
+  const num = (v) => (typeof v === "number" && isFinite(v) ? v : 0);
+  const players = new Map(), dayPlayers = new Map(), hours = new Array(24).fill(0);
+  const pages = {}, profiles = new Map(), events = {};
+  docs.forEach((d) => {
+    if (!d || !d.playerId || !d.day) return;
+    const p = players.get(d.playerId) || { id: d.playerId, sec: 0, opens: 0, days: new Set(), lastDay: "", device: "", pwa: false, lang: "" };
+    p.sec += num(d.activeSec); p.opens += num(d.opens); p.days.add(d.day);
+    if (d.day >= p.lastDay) { p.lastDay = d.day; p.device = d.device || p.device; p.lang = d.lang || p.lang; }
+    if (d.pwa) p.pwa = true;
+    players.set(d.playerId, p);
+    if (num(d.activeSec) > 0 || num(d.opens) > 0) {
+      if (!dayPlayers.has(d.day)) dayPlayers.set(d.day, new Set());
+      dayPlayers.get(d.day).add(d.playerId);
+    }
+    Object.entries(d.pages || {}).forEach(([k, v]) => { (pages[k] ||= { sec: 0, views: 0 }).sec += num(v); });
+    Object.entries(d.pageViews || {}).forEach(([k, v]) => { (pages[k] ||= { sec: 0, views: 0 }).views += num(v); });
+    Object.entries(d.hours || {}).forEach(([h, v]) => { if (h >= 0 && h < 24) hours[Number(h)] += num(v); });
+    Object.entries(d.events || {}).forEach(([k, v]) => { events[k] = (events[k] || 0) + num(v); });
+    Object.entries(d.profiles || {}).forEach(([id, v]) => {
+      const r = profiles.get(id) || { id, views: 0, viewers: new Set() };
+      r.views += num(v); r.viewers.add(d.playerId); profiles.set(id, r);
+    });
+  });
+  const list = Array.from(players.values()).map((p) => ({ ...p, days: p.days.size }));
+  const count = (key) => list.reduce((o, p) => { const k = p[key] || "unknown"; o[k] = (o[k] || 0) + 1; return o; }, {});
+  return {
+    players: list,
+    days: Array.from(dayPlayers.entries()).map(([day, s]) => ({ day, players: s.size })).sort((a, b) => a.day.localeCompare(b.day)),
+    pages: Object.entries(pages).map(([page, v]) => ({ page, ...v })).sort((a, b) => b.sec - a.sec),
+    profiles: Array.from(profiles.values()).map((r) => ({ id: r.id, views: r.views, viewers: r.viewers.size })).sort((a, b) => b.views - a.views),
+    hours, events,
+    devices: count("device"), langs: count("lang"),
+    installed: list.filter((p) => p.pwa).length
+  };
+}

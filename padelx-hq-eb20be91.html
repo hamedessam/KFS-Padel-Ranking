@@ -52,6 +52,7 @@
         <button class="admin-tab-btn" data-admin-tab="requests" type="button">Join Requests</button>
         <button class="admin-tab-btn" data-admin-tab="market" type="button">Market</button>
         <button class="admin-tab-btn" data-admin-tab="rules" type="button">Rules</button>
+        <button class="admin-tab-btn" data-admin-tab="stats" type="button">Stats</button>
               </div>
 
       <!-- ============ TAB: OVERVIEW ============ -->
@@ -633,6 +634,26 @@
           <div class="msg success" id="rs-success" style="white-space:pre-line;"></div>
           <div id="rs-loading" style="font-size:13px; color:var(--text-soft);"><span class="spinner"></span> Loading...</div>
           <div class="hidden" id="rs-body"></div>
+        </div>
+      </div>
+
+      <!-- ============ TAB: STATS ============ -->
+      <div class="admin-tab-panel hidden" id="admin-tab-stats">
+        <div class="panel">
+          <h1>Usage stats</h1>
+          <p class="sub">How players use Padel X, per Egyptian day. Collected since the tracker went live — nothing is known about earlier days. Only you can see this.</p>
+          <div class="field">
+            <label for="st-range">Period</label>
+            <select id="st-range">
+              <option value="1">Today</option>
+              <option value="7" selected>Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" id="st-refresh" type="button">Refresh</button>
+          <div class="msg error" id="st-error" style="white-space:pre-line;"></div>
+          <div class="hidden" id="st-loading" style="font-size:13px; color:var(--text-soft); margin-top:12px;"><span class="spinner"></span> Loading...</div>
+          <div id="st-body"></div>
         </div>
       </div>
 

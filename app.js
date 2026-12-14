@@ -5,6 +5,7 @@ import {
 import { registerPlayer, unregisterPlayer, addPartner, fetchTeams, findTeamOf, requestToJoinTeam, cancelJoinRequest, acceptJoinRequest, declineJoinRequest, getOpenTeams, myPendingRequestTeams, myIncomingRequests } from "./teams.js";
 import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance } from "./utils.js";
 import { t, getLang, setLang, applyStaticTranslations } from "./i18n.js";
+import { trackStart, trackStop, trackProfile, trackEvent } from "./tracker.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -150,6 +151,7 @@ function stopSessionWatch() {
 }
 
 function forceLogout(messageKey) {
+  trackStop();
   stopSessionWatch();
   clearSession();
   currentPlayer = null;
@@ -215,6 +217,7 @@ function renderProfile(player) {
   currentPlayer = player;
   refreshProfileDisplay(player);
   startSessionWatch(player);
+  trackStart(player.id);
 
   viewLogin.classList.add("hidden");
   viewApp.classList.remove("hidden");
@@ -439,6 +442,7 @@ async function openPlayerView(playerId) {
     const data = leaderboardCache || await ensureLeaderboardData();
     const p = data.find((x) => x.id === playerId);
     if (!p) return;
+    trackProfile(playerId);
     const scroller = document.querySelector(".content-scroll");
     playerOverlayScroll = scroller.scrollTop;
     viewApp.classList.add("hidden");
@@ -1498,6 +1502,7 @@ async function registerForTournament(tournamentId, btn) {
       return;
     }
     await registerPlayer(tournamentId, currentPlayer.id, tr?.totalTeams || 12);
+    trackEvent("register");
     if (tr) tr.participantIds = [...(tr.participantIds || []), currentPlayer.id];
     refreshLeaderboardActivity();
     loadTournamentsTab();
@@ -1532,6 +1537,7 @@ async function performUnregister(tournamentId, btn, founderChoice) {
   btn.textContent = t("unregistering");
   try {
     await unregisterPlayer(tournamentId, currentPlayer.id, founderChoice);
+    trackEvent("unregister");
     const cached = tournamentsCache?.find((tr) => tr.id === tournamentId);
     if (cached) cached.participantIds = (cached.participantIds || []).filter((id) => id !== currentPlayer.id);
     refreshLeaderboardActivity();
@@ -2807,6 +2813,7 @@ function roundRect(ctx, x, y, w, h, r) {
 
 // ---------------- logout ----------------
 $("logout-btn").addEventListener("click", async () => {
+  trackStop();
   stopSessionWatch();
   clearSession();
   try { await signOut(auth); } catch (err) { console.error(err); }

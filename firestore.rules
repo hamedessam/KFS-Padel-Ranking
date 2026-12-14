@@ -123,6 +123,17 @@ service cloud.firestore {
       allow create: if isAdmin() || isSignedIn();
     }
 
+    // Usage statistics (admin "Stats" tab). A signed-in player may write ONLY their
+    // own per-day document (id = "<playerId>_<YYYY-MM-DD>", playerId inside must be
+    // theirs); only the admin can read or delete them.
+    match /usageStats/{statId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isSignedIn() &&
+        request.resource.data.playerId is string &&
+        statId.matches(request.resource.data.playerId + '_[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+        isSelf(request.resource.data.playerId);
+    }
+
     match /joinRequests/{id} {
       // Anyone requesting an account isn't signed in yet — must stay public.
       allow create: if true;

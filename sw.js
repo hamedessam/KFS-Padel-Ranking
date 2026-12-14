@@ -1,5 +1,5 @@
 // Bump CACHE_NAME on every deploy to bust stale caches (lesson learned from previous PWAs)
-const CACHE_NAME = "padelx-v90";
+const CACHE_NAME = "padelx-v91";
 const ASSETS = [
   "./index.html",
   "./styles.css",
@@ -8,6 +8,7 @@ const ASSETS = [
   "./utils.js",
   "./i18n.js",
   "./teams.js",
+  "./tracker.js",
   "./manifest.json"
 ];
 

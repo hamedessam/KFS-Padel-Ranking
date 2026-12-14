@@ -3,7 +3,7 @@ import {
   query, orderBy, where, runTransaction, writeBatch, increment, arrayUnion, serverTimestamp,
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged
 } from "./firebase-config.js";
-import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily, rankEmblemSvg } from "./utils.js";
+import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily, rankEmblemSvg, cairoDay, aggregateUsage } from "./utils.js";
 import { fetchTeams, assignToSlot, removeFromTeam, unregisterPlayer, setTeamGroup, setTeamGroups } from "./teams.js";
 import {
   checkReadiness, generateGroupFixtures, deriveBracket, groupCountOf, computeTournamentPoints, fixturePlayerIds, balanceGroups,
@@ -206,6 +206,80 @@ document.querySelectorAll(".admin-tab-btn").forEach((btn) => {
       panel.classList.toggle("hidden", panel.id !== `admin-tab-${btn.dataset.adminTab}`);
     });
   });
+});
+
+// ---------------- Stats tab (usage statistics written by tracker.js) ----------------
+// Loaded only when the tab is opened / refreshed, so it never costs reads otherwise.
+const stDur = (sec) => {
+  sec = Math.round(sec);
+  if (sec < 60) return `${sec}s`;
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+};
+const stBar = (v, max) => `<div style="min-width:90px;"><div style="background:var(--ball); height:8px; border-radius:4px; width:${max > 0 ? Math.max(2, Math.round((v / max) * 100)) : 0}%;"></div></div>`;
+const stBox = (num, lbl) => `<div class="stat-box"><div class="num">${num}</div><div class="lbl">${lbl}</div></div>`;
+const stTable = (head, rows) => rows.length
+  ? `<table class="players"><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+  : '<div style="font-size:13px; color:var(--text-soft); margin-top:8px;">No data yet.</div>';
+const stH = (txt) => `<h2 style="font-size:15px; margin:22px 0 4px;">${txt}</h2>`;
+
+async function loadStats() {
+  hideMsg($("st-error"));
+  $("st-loading").classList.remove("hidden");
+  $("st-body").innerHTML = "";
+  try {
+    const n = Number($("st-range").value) || 7;
+    const from = cairoDay(new Date(Date.now() - (n - 1) * 864e5));
+    const [statSnap, playerSnap] = await Promise.all([
+      getDocs(query(collection(db, "usageStats"), where("day", ">=", from))),
+      getDocs(collection(db, "players"))
+    ]);
+    const names = new Map();
+    playerSnap.forEach((d) => names.set(d.id, d.data()));
+    const nm = (id) => { const p = names.get(id); return p ? `${escapeHtml(p.name || "—")} <span style="color:var(--text-soft); font-size:11px;">${escapeHtml(p.playerCode || "")}</span>` : `<span style="color:var(--text-soft);">Deleted player</span>`; };
+    const docs = []; statSnap.forEach((d) => docs.push(d.data()));
+    const a = aggregateUsage(docs);
+    const totalSec = a.players.reduce((x, p) => x + p.sec, 0);
+    const today = cairoDay();
+    const activeToday = (a.days.find((d) => d.day === today) || { players: 0 }).players;
+    const top = (arr, f, k = 10) => arr.slice().sort(f).slice(0, k);
+    const hMax = Math.max(0, ...a.hours), dMax = Math.max(0, ...a.days.map((d) => d.players));
+    const pMax = Math.max(0, ...a.pages.map((p) => p.sec));
+    const label = { home: "Home", tournaments: "Tournaments", marketplace: "Market", leaderboard: "Leaderboard", profile: "My profile", player: "Other player's profile", rules: "Rules page", settings: "Settings", product: "Market item" };
+    let html = `<div class="stat-row stat-grid-4" style="margin-top:16px;">`
+      + stBox(a.players.length, `Active players (of ${playerSnap.size})`)
+      + stBox(activeToday, "Active today")
+      + stBox(stDur(totalSec), "Total time in app")
+      + stBox(a.players.length ? stDur(totalSec / a.players.length) : "—", "Avg time per active player")
+      + `</div>`;
+    html += stH("Top players by time in the app")
+      + stTable(["Player", "Time", "Days", "Opens"], top(a.players, (x, y) => y.sec - x.sec).map((p) => [nm(p.id), stDur(p.sec), p.days, p.opens]));
+    html += stH("Top players by visits (days active, then opens)")
+      + stTable(["Player", "Days", "Opens", "Last seen"], top(a.players, (x, y) => y.days - x.days || y.opens - x.opens).map((p) => [nm(p.id), p.days, p.opens, p.lastDay]));
+    html += stH("Most visited pages")
+      + stTable(["Page", "Time", "Views", ""], a.pages.map((p) => [escapeHtml(label[p.page] || p.page), stDur(p.sec), p.views, stBar(p.sec, pMax)]));
+    html += stH("Profiles opened most")
+      + stTable(["Player", "Opens", "By players"], a.profiles.slice(0, 10).map((r) => [nm(r.id), r.views, r.viewers]));
+    html += stH("Active players per day")
+      + stTable(["Day", "Players", ""], a.days.slice().reverse().map((d) => [d.day, d.players, stBar(d.players, dMax)]));
+    html += stH("Busy hours (Egypt time)")
+      + stTable(["Hour", "Time spent", ""], a.hours.map((v, h) => [`${String(h).padStart(2, "0")}:00`, stDur(v), stBar(v, hMax)]).filter((r, h) => a.hours[h] > 0));
+    const kv = (o) => Object.entries(o).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${escapeHtml(k)}: <b>${v}</b>`).join(" &nbsp;·&nbsp; ") || "—";
+    html += stH("Devices & language")
+      + `<div style="font-size:13px; line-height:1.9;">Devices: ${kv(a.devices)}<br>Language: ${kv(a.langs)}<br>Installed on home screen: <b>${a.installed}</b> · In browser: <b>${a.players.length - a.installed}</b>`
+      + (Object.keys(a.events).length ? `<br>Actions: ${kv(a.events)}` : "") + `</div>`;
+    $("st-body").innerHTML = html;
+  } catch (err) {
+    console.error(err);
+    showMsg($("st-error"), "Couldn't load the stats. If this is the first time, make sure the updated Firestore rules were published (they now include usageStats).");
+  } finally {
+    $("st-loading").classList.add("hidden");
+  }
+}
+$("st-refresh").addEventListener("click", loadStats);
+$("st-range").addEventListener("change", loadStats);
+document.querySelector('[data-admin-tab="stats"]').addEventListener("click", () => {
+  if (!$("st-body").innerHTML) loadStats();
 });
 
 $("admin-logout").addEventListener("click", async () => {
