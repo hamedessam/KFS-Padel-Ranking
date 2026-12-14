@@ -323,3 +323,75 @@ export function computeMatchPointChanges(team1, team2, team1Games, team2Games) {
     };
   });
 }
+
+// ---------------------------------------------------------------- head to head / rivals (pure functions, no Firestore)
+// A "match" doc: { team1:[id,id], team2:[id,id], team1Games, team2Games, round, tournamentId, createdAt }.
+// normalizeMatches turns docs ({id, ...data}) into a simple shape and drops anything without a clear winner.
+export function normalizeMatches(docs) {
+  const ms = (m) => (m.createdAt && m.createdAt.toDate ? m.createdAt.toDate().getTime() : (typeof m.createdAt === "number" ? m.createdAt : 0));
+  return docs
+    .filter((m) => Array.isArray(m.team1) && Array.isArray(m.team2) && Number.isFinite(m.team1Games) && Number.isFinite(m.team2Games) && m.team1Games !== m.team2Games)
+    .map((m) => ({ id: m.id, t1: m.team1, t2: m.team2, g1: m.team1Games, g2: m.team2Games, round: m.round || "", tid: m.tournamentId || "", at: ms(m) }));
+}
+
+// chance (0..1) that a player rated `a` beats one rated `b` (same expected-score formula the rating uses)
+export function winChance(a, b) { return 1 / (1 + Math.pow(10, (b - a) / 400)); }
+
+// all matches where `myId` and `otherId` met (opposite teams) or played together (same team), newest first
+export function h2hBetween(myId, otherId, matches) {
+  const against = [], together = [];
+  matches.forEach((m) => {
+    const mine1 = m.t1.includes(myId), mine2 = m.t2.includes(myId);
+    if (!mine1 && !mine2) return;
+    const myTeam = mine1 ? m.t1 : m.t2, theirTeam = mine1 ? m.t2 : m.t1;
+    const mineG = mine1 ? m.g1 : m.g2, theirG = mine1 ? m.g2 : m.g1;
+    const row = { id: m.id, at: m.at, tid: m.tid, round: m.round, myTeam, theirTeam, mine: mineG, theirs: theirG, won: mineG > theirG };
+    if (theirTeam.includes(otherId)) against.push(row);
+    else if (myTeam.includes(otherId)) together.push(row);
+  });
+  const newest = (a, b) => b.at - a.at;
+  return { against: against.sort(newest), together: together.sort(newest) };
+}
+
+// the four "rivals" of one player: toughest opponent, favourite opponent, most faced, best partner.
+// Only people met / teamed with at least `minMeet` times count; null where nobody qualifies.
+export function rivalsOf(myId, matches, minMeet = 2) {
+  const opp = new Map(), par = new Map();
+  const bump = (map, id, won, at) => {
+    const r = map.get(id) || { id, played: 0, wins: 0, losses: 0, last: 0 };
+    r.played++; if (won) r.wins++; else r.losses++; r.last = Math.max(r.last, at);
+    map.set(id, r);
+  };
+  matches.forEach((m) => {
+    const mine1 = m.t1.includes(myId), mine2 = m.t2.includes(myId);
+    if (!mine1 && !mine2) return;
+    const myTeam = mine1 ? m.t1 : m.t2, theirTeam = mine1 ? m.t2 : m.t1;
+    const won = (mine1 ? m.g1 : m.g2) > (mine1 ? m.g2 : m.g1);
+    theirTeam.forEach((id) => bump(opp, id, won, m.at));
+    myTeam.filter((id) => id !== myId).forEach((id) => bump(par, id, won, m.at));
+  });
+  const pick = (map, better) => [...map.values()].filter((r) => r.played >= minMeet).sort(better)[0] || null;
+  const rate = (r) => r.wins / r.played;
+  const byRateAsc = (a, b) => rate(a) - rate(b) || b.losses - a.losses || b.last - a.last;
+  const byRateDesc = (a, b) => rate(b) - rate(a) || b.wins - a.wins || b.last - a.last;
+  const nemesis = pick(opp, byRateAsc), victim = pick(opp, byRateDesc), partner = pick(par, byRateDesc);
+  return {
+    nemesis: nemesis && rate(nemesis) < 0.5 ? nemesis : null,
+    victim: victim && rate(victim) > 0.5 ? victim : null,
+    mostFaced: pick(opp, (a, b) => b.played - a.played || b.last - a.last),
+    bestPartner: partner && rate(partner) >= 0.5 ? partner : null
+  };
+}
+
+// titles from the Final matches: Map(playerId -> { champ, runner }); each tournament counts once
+export function titleCounts(finals) {
+  const map = new Map(), seen = new Set();
+  const add = (id, key) => { const r = map.get(id) || { champ: 0, runner: 0 }; r[key]++; map.set(id, r); };
+  finals.forEach((m) => {
+    if (m.tid && seen.has(m.tid)) return;
+    seen.add(m.tid);
+    const winners = m.g1 > m.g2 ? m.t1 : m.t2, losers = m.g1 > m.g2 ? m.t2 : m.t1;
+    winners.forEach((id) => add(id, "champ")); losers.forEach((id) => add(id, "runner"));
+  });
+  return map;
+}

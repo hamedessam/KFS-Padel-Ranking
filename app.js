@@ -3,7 +3,7 @@ import {
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential
 } from "./firebase-config.js";
 import { registerPlayer, unregisterPlayer, addPartner, fetchTeams, findTeamOf, requestToJoinTeam, cancelJoinRequest, acceptJoinRequest, declineJoinRequest, getOpenTeams, myPendingRequestTeams, myIncomingRequests } from "./teams.js";
-import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus } from "./utils.js";
+import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance } from "./utils.js";
 import { t, getLang, setLang, applyStaticTranslations } from "./i18n.js";
 
 const $ = (id) => document.getElementById(id);
@@ -155,6 +155,7 @@ function forceLogout(messageKey) {
   currentPlayer = null;
   leaderboardCache = null;
   tournamentsCache = null;
+  h2hCache.mine = null; h2hCache.finals = null;
   signOut(auth).catch((err) => console.error(err));
   showLogin();
   showMsg($("login-error"), t(messageKey));
@@ -405,6 +406,7 @@ function renderPlayerView(p) {
     ? since.toLocaleDateString(getLang() === "ar" ? "ar-EG" : "en-US", { month: "short", year: "numeric" })
     : "—";
   loadPlayerForm(p);
+  loadH2H(p);
 }
 
 async function loadPlayerForm(p) {
@@ -468,6 +470,147 @@ function closePlayerView() {
     const el = e.target.closest("[data-player-id]");
     if (el) openPlayerView(el.dataset.playerId);
   });
+});
+
+// ---------------- head to head (other player's profile) + rivals (own profile) ----------------
+// Everything comes from the matches collection (readable by everyone, never written here): your own matches are
+// read once and kept for a few minutes, plus the Final matches of all tournaments (a handful) for the title counts.
+const h2hCache = { mine: null, finals: null };
+const h2hEsc = (s) => String(s ?? "").replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+
+async function loadMyMatches() {
+  const me = currentPlayer.id;
+  const c = h2hCache.mine;
+  if (c && c.id === me && Date.now() - c.at < 300000) return c.list;
+  const [s1, s2] = await withRecovery(() => Promise.all([
+    getDocs(query(collection(db, "matches"), where("team1", "array-contains", me))),
+    getDocs(query(collection(db, "matches"), where("team2", "array-contains", me)))
+  ]), 15000);
+  const seen = new Map();
+  [...s1.docs, ...s2.docs].forEach((d) => seen.set(d.id, { id: d.id, ...d.data() }));
+  const list = normalizeMatches([...seen.values()]);
+  h2hCache.mine = { id: me, at: Date.now(), list };
+  return list;
+}
+
+async function loadFinalTitles() {
+  const c = h2hCache.finals;
+  if (c && Date.now() - c.at < 600000) return c.map;
+  const snap = await withRecovery(() => getDocs(query(collection(db, "matches"), where("round", "==", "Final"))), 15000);
+  const map = titleCounts(normalizeMatches(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+  h2hCache.finals = { at: Date.now(), map };
+  return map;
+}
+
+const playerNameOf = (id) => {
+  if (id === currentPlayer.id) return t("h2h_you");
+  const p = (leaderboardCache || []).find((x) => x.id === id);
+  return p ? (p.name || "—") : "—";
+};
+const playerOf = (id) => (leaderboardCache || []).find((x) => x.id === id) || null;
+const dateLabel = (ms) => (ms ? new Date(ms).toLocaleDateString(getLang() === "ar" ? "ar-EG" : "en-US", { day: "numeric", month: "short", year: "numeric" }) : "");
+const roundLabel = (r) => {
+  if (getLang() !== "ar") return r;
+  return r.replace(/^Group (\d+) · Round (\d+)/, "الجروب $1 · جولة $2").replace(/^Quarter-final/, "ربع النهائي")
+    .replace(/^Semi-final/, "نصف النهائي").replace(/^Third place/, "المركز الثالث").replace(/^Final/, "النهائي").replace(/^Knockout/, "دور الإقصاء");
+};
+const TROPHY_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3M12 14v4M8 20h8"/></svg>';
+
+async function loadH2H(p) {
+  const box = $("pv-h2h");
+  box.classList.remove("hidden");
+  box.innerHTML = '<span class="spinner"></span>';
+  try {
+    const [mine, titles] = await Promise.all([loadMyMatches(), loadFinalTitles()]);
+    try { await ensureTournamentsData(); } catch (e) { console.error(e); } // only for the tournament names
+    if (!viewedPlayer || viewedPlayer.id !== p.id) return; // the user already moved on
+    box.innerHTML = h2hHtml(p, mine, titles);
+    box.querySelector(".h2h-toggle")?.addEventListener("click", () => {
+      box.querySelector(".h2h-list").classList.toggle("hidden");
+      box.querySelector(".h2h-toggle").classList.toggle("open");
+    });
+  } catch (err) {
+    console.error(err);
+    if (viewedPlayer && viewedPlayer.id === p.id) box.innerHTML = `<div class="h2h-err">${t("leaderboard_err")}</div>`;
+  }
+}
+
+function h2hHtml(p, mine, titles) {
+  const me = currentPlayer;
+  const { against, together } = h2hBetween(me.id, p.id, mine);
+  const myWins = against.filter((m) => m.won).length;
+  const theirWins = against.length - myWins;
+  const firstName = (p.name || "—").split(" ")[0];
+  const canPredict = isRanked(me) && isRanked(p);
+  const chance = canPredict ? Math.round(winChance(me.ratingPoints, p.ratingPoints) * 100) : null;
+  const tt = (id) => titles.get(id) || { champ: 0, runner: 0 };
+  const tile = (label, id) => `<div class="h2h-tile"><b>${TROPHY_SVG}${tt(id).champ}</b><span>${h2hEsc(label)}</span><small>${t("h2h_runner").replace("{n}", tt(id).runner)}</small></div>`;
+  const rec = against.length
+    ? `<span class="${myWins > theirWins ? "lead" : ""}">${myWins}</span><i>–</i><span class="${theirWins > myWins ? "lead" : ""}">${theirWins}</span>`
+    : `<span>0</span><i>–</i><span>0</span>`;
+  const sub = against.length ? t("h2h_played").replace("{n}", against.length) : t("h2h_none");
+  const tName = (tid) => (tournamentsCache || []).find((x) => x.id === tid)?.name || "";
+  const row = (m) => `<div class="h2h-m ${m.won ? "w" : "l"}">
+      <div class="h2h-mtop"><span>${dateLabel(m.at)}${tName(m.tid) ? " · " + h2hEsc(tName(m.tid)) : ""}</span><span>${h2hEsc(roundLabel(m.round))}</span></div>
+      <div class="h2h-mrow"><span class="tm">${m.myTeam.map((id) => h2hEsc(playerNameOf(id))).join(" + ")}</span><span class="sc">${m.mine} - ${m.theirs}</span><span class="tm end">${m.theirTeam.map((id) => h2hEsc(playerNameOf(id))).join(" + ")}</span></div>
+    </div>`;
+  const togetherWins = together.filter((m) => m.won).length;
+  return `
+    <div class="h2h-hd">${t("h2h_title")}</div>
+    <div class="h2h-vs">
+      <div class="h2h-pl"><div class="avatar h2h-av">${avatarHtml(me)}</div><div class="n">${t("h2h_you")}</div><div class="r">${isRanked(me) ? Math.round(me.ratingPoints) : "—"}</div></div>
+      <div class="h2h-rec"><div class="h2h-score">${rec}</div><small>${sub}</small></div>
+      <div class="h2h-pl"><div class="avatar h2h-av">${avatarHtml(p)}</div><div class="n">${h2hEsc(firstName)}</div><div class="r">${isRanked(p) ? Math.round(p.ratingPoints) : "—"}</div></div>
+    </div>
+    ${chance === null ? "" : `<div class="h2h-bar"><i style="flex:${Math.max(chance, 3)}"></i><i class="o" style="flex:${Math.max(100 - chance, 3)}"></i></div>
+    <div class="h2h-pct"><span>${chance}%</span><span>${100 - chance}%</span></div>
+    <div class="h2h-cap">${t("h2h_expect")}</div>`}
+    <div class="h2h-tiles">${tile(t("h2h_you"), me.id)}${tile(firstName, p.id)}</div>
+    ${together.length ? `<div class="h2h-together">${t("h2h_together").replace("{n}", together.length).replace("{w}", togetherWins)}</div>` : ""}
+    ${against.length ? `<button class="h2h-toggle" type="button"><span>${t("h2h_details").replace("{n}", against.length)}</span><i></i></button>
+    <div class="h2h-list hidden">${against.map(row).join("")}</div>` : ""}`;
+}
+
+async function loadRivals() {
+  const box = $("pf-rivals");
+  if (!box || !currentPlayer) return;
+  box.classList.remove("hidden");
+  if (!box.dataset.ready) box.innerHTML = '<span class="spinner"></span>';
+  try {
+    const mine = await loadMyMatches();
+    if (!leaderboardCache) await ensureLeaderboardData();
+    const r = rivalsOf(currentPlayer.id, mine);
+    const rows = [
+      ["nemesis", "red", r.nemesis, (x) => t("rv_nemesis_sub").replace("{w}", x.wins).replace("{n}", x.played), (x) => `${x.wins} – ${x.losses}`],
+      ["victim", "lime", r.victim, (x) => t("rv_victim_sub").replace("{w}", x.wins).replace("{n}", x.played), (x) => `${x.wins} – ${x.losses}`],
+      ["faced", "blue", r.mostFaced, (x) => t("rv_faced_sub").replace("{n}", x.played), (x) => `${x.wins} – ${x.losses}`],
+      ["partner", "gold", r.bestPartner, (x) => t("rv_partner_sub").replace("{w}", x.wins).replace("{n}", x.played), (x) => `${x.wins}/${x.played}`]
+    ].filter((row) => row[2]);
+    const ICON = {
+      nemesis: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/>',
+      victim: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+      faced: '<path d="M4 4l7 7M20 4l-7 7M4 20l7-7M20 20l-7-7"/>',
+      partner: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'
+    };
+    box.innerHTML = `<div class="rv-hd"><span>${t("rv_title")}</span><small>${t("rv_sub")}</small></div>` + (rows.length
+      ? rows.map(([key, tone, x, subFn, recFn]) => {
+          const pl = playerOf(x.id);
+          return `<button class="rv-row" type="button" data-player-id="${h2hEsc(x.id)}">
+            <span class="rv-ic ${tone}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[key]}</svg></span>
+            <span class="rv-tx"><small>${t("rv_" + key)}</small><b>${h2hEsc(pl ? pl.name : "—")}</b></span>
+            <span class="rv-rec">${recFn(x)}<small>${subFn(x)}</small></span>
+          </button>`;
+        }).join("")
+      : `<div class="rv-empty">${t("rv_empty")}</div>`);
+    box.dataset.ready = "1";
+  } catch (err) {
+    console.error(err);
+    box.innerHTML = `<div class="rv-empty">${t("leaderboard_err")}</div>`;
+  }
+}
+$("pf-rivals")?.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-player-id]");
+  if (el) openPlayerView(el.dataset.playerId);
 });
 
 // ---------------- tournament rules page ----------------
@@ -710,6 +853,7 @@ function switchTab(target) {
   if (target === "leaderboard") loadLeaderboard();
   if (target === "tournaments") { loadTournamentsTab(); refreshRulesEntry(); }
   if (target === "marketplace") loadMarketTab();
+  if (target === "profile") loadRivals();
 }
 
 tabButtons.forEach((btn) => {
@@ -2668,6 +2812,7 @@ $("logout-btn").addEventListener("click", async () => {
   try { await signOut(auth); } catch (err) { console.error(err); }
   leaderboardCache = null;
   tournamentsCache = null;
+  h2hCache.mine = null; h2hCache.finals = null;
   showLogin();
 });
 
