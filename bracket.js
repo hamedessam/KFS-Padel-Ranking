@@ -12,9 +12,15 @@
 
 import {
   db, collection, doc, getDoc, getDocs, updateDoc, query, where,
-  runTransaction, writeBatch, serverTimestamp, Timestamp
+  runTransaction, writeBatch, serverTimestamp, Timestamp, increment
 } from "./firebase-config.js";
 import { computeMatchPointChanges, isRanked, tierFromPoints } from "./utils.js";
+
+// Protection: a player who reaches the last rounds never ends a tournament in the red. After the match points are
+// worked out, anyone whose total for the tournament is below the floor for their finish is topped up to the floor
+// (champions at least +20, runner-up +10, third place 0). A fourth place (lost the third-place match) and everyone
+// who went out earlier get nothing. It is stored apart in players.bonusPoints so it can always be told apart / removed.
+export const PROTECTION_FLOORS = { 1: 20, 2: 10, 3: 0 };
 
 const GROUPS = [1, 2, 3];
 // 8 teams = 2 groups, 12 teams = 3 groups (the original format), 16 teams = 4 groups. Everything else is treated as 3 groups.
@@ -774,10 +780,25 @@ export function computeTournamentPoints(fixtures, playersById) {
       if (r.won) s.wins += 1; else s.losses += 1;
     });
   }
-  const players = [...state.values()].map((s) => ({
-    id: s.id, name: s.name, before: s.start,
-    after: { rating: s.rating, matchesPlayed: s.matches, wins: s.wins, losses: s.losses }
-  }));
+  // finishing place of every player (1 champion, 2 runner-up, 3 third) — a player on two teams counts with their best team
+  const place = new Map();
+  const setPlace = (ids2, n) => ids2.forEach((id) => { if (!place.has(id) || place.get(id) > n) place.set(id, n); });
+  const winnersOf = (f) => (f.score1 > f.score2 ? f.team1Players : f.team2Players);
+  const losersOf = (f) => (f.score1 > f.score2 ? f.team2Players : f.team1Players);
+  const finalFx = ordered.find((f) => f.stage === "final");
+  const thirdFx = ordered.find((f) => f.stage === "third");
+  if (finalFx) { setPlace(winnersOf(finalFx), 1); setPlace(losersOf(finalFx), 2); }
+  if (thirdFx) setPlace(winnersOf(thirdFx), 3);
+  else ordered.filter((f) => f.stage === "sf" || f.stage === "semi").forEach((f) => setPlace(losersOf(f), 3));
+  const players = [...state.values()].map((s) => {
+    const pl = place.get(s.id) || null;
+    const floor = pl ? PROTECTION_FLOORS[pl] : undefined;
+    const protection = floor === undefined ? 0 : Math.max(0, floor - (s.rating - s.start.rating));
+    return {
+      id: s.id, name: s.name, before: s.start, place: pl, protection,
+      after: { rating: s.rating + protection, matchesPlayed: s.matches, wins: s.wins, losses: s.losses }
+    };
+  });
   return { ok: true, errors: [], players, history, matches: countedFixtures, walkovers: ordered.length - countedFixtures.length };
 }
 
@@ -868,9 +889,10 @@ export async function applyTournamentPoints(tid, fixtures, extra = null) {
     const summaryPlayers = {};
     calc.players.forEach((p) => {
       tx.update(doc(db, "players", p.id), {
-        ratingPoints: p.after.rating, matchesPlayed: p.after.matchesPlayed, wins: p.after.wins, losses: p.after.losses
+        ratingPoints: p.after.rating, matchesPlayed: p.after.matchesPlayed, wins: p.after.wins, losses: p.after.losses,
+        ...(p.protection > 0 ? { bonusPoints: increment(p.protection) } : {})
       });
-      summaryPlayers[p.id] = { name: p.name, before: p.before, after: p.after };
+      summaryPlayers[p.id] = { name: p.name, before: p.before, after: p.after, protection: p.protection };
     });
     const completion = extra && extra.status
       ? { status: extra.status, championName: extra.championName || "", completedByPoints: true, statusBeforePoints: tSnap.data().status || "upcoming", championBeforePoints: tSnap.data().championName || "" }
@@ -939,7 +961,8 @@ export async function revertTournamentPoints(tid) {
 
     entries.forEach(([id, s]) => {
       tx.update(doc(db, "players", id), {
-        ratingPoints: s.before.rating, matchesPlayed: s.before.matchesPlayed, wins: s.before.wins, losses: s.before.losses
+        ratingPoints: s.before.rating, matchesPlayed: s.before.matchesPlayed, wins: s.before.wins, losses: s.before.losses,
+        ...(s.protection > 0 ? { bonusPoints: increment(-s.protection) } : {})
       });
     });
     (t.appliedMatchIds || []).forEach((mid) => tx.delete(doc(db, "matches", mid)));
@@ -956,3 +979,4 @@ export async function revertTournamentPoints(tid) {
     return { restored: entries.length };
   });
 }
+

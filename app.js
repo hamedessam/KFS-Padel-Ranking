@@ -180,6 +180,7 @@ function refreshProfileDisplay(player) {
   const matches = player.matchesPlayed ?? 0;
   const wins = player.wins ?? 0;
   $("pf-winrate").textContent = matches > 0 ? `${Math.round((wins / matches) * 100)}%` : "—";
+  fillProtection("pf", player);
 
   const memberSince = player.createdAt?.toDate ? player.createdAt.toDate() : null;
   $("pf-member-since").textContent = memberSince
@@ -193,6 +194,19 @@ function refreshProfileDisplay(player) {
   $("st-name").textContent = player.name || "—";
   $("st-code").textContent = player.playerCode || "—";
   $("cp-username").value = player.playerCode || ""; // lets the phone's password manager update the saved password after a change
+}
+
+// Protection: players who got a protection top-up see "actual + protection = total" on their profile (and others see it on theirs).
+// ratingPoints is always the total; bonusPoints is the protection part of it.
+function fillProtection(pfx, player) {
+  const bonus = Math.max(0, player.bonusPoints ?? 0);
+  const box = $(`${pfx}-prot`);
+  box.classList.toggle("hidden", !(bonus > 0.05 && isRanked(player)));
+  if (!(bonus > 0.05)) return;
+  const total = player.ratingPoints ?? 0;
+  $(`${pfx}-prot-actual`).textContent = Math.round(total - bonus);
+  $(`${pfx}-prot-bonus`).textContent = `+${Math.round(bonus)}`;
+  $(`${pfx}-prot-total`).textContent = Math.round(total);
 }
 
 // Login entry point: updates the display AND navigates into the app.
@@ -382,6 +396,7 @@ function renderPlayerView(p) {
   $("pv-wins").textContent = wins;
   $("pv-losses").textContent = p.losses ?? 0;
   $("pv-winrate").textContent = matches > 0 ? `${Math.round((wins / matches) * 100)}%` : "—";
+  fillProtection("pv", p);
   $("pv-rank-value").textContent = p.inactive ? t("inactive_label") : (isRanked(p) && p.rank ? `#${p.rank} ${t("of")} ${leaderboardActiveCount}` : "—");
   setInactivePill("pv-badges", !!p.inactive);
   $("pv-side").textContent = p.playingSide ? t(`side_${p.playingSide}`) : "—";

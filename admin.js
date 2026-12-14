@@ -4281,12 +4281,13 @@ async function rsPreview() {
           const d = p.after.rating - p.before.rating;
           return `<tr><td>${escapeHtml(p.name)}</td><td>${Math.round(p.before.rating)} → ${Math.round(p.after.rating)}</td>
             <td style="color:${d >= 0 ? "var(--live)" : "var(--danger)"}; font-family:var(--font-mono); font-weight:700;">${d >= 0 ? "+" : ""}${d.toFixed(1)}</td>
-            <td>${p.after.matchesPlayed - p.before.matchesPlayed}</td></tr>`;
+            <td>${p.after.matchesPlayed - p.before.matchesPlayed}</td>
+            <td style="font-family:var(--font-mono); font-weight:700;">${p.protection > 0 ? "+" + p.protection.toFixed(1) : "—"}</td></tr>`;
         }).join("");
       out.innerHTML = `<p class="sub" style="margin-bottom:6px;">Preview: ${calc.players.length} players, ${calc.matches.length} matches${calc.walkovers ? ` (${calc.walkovers} walkover${calc.walkovers > 1 ? "s" : ""} give no points)` : ""}. Nothing has been saved yet.</p>
-        <table class="players"><thead><tr><th>Player</th><th>Points</th><th>Change</th><th>Matches</th></tr></thead><tbody>${rows}</tbody></table>
+        <table class="players"><thead><tr><th>Player</th><th>Points</th><th>Change</th><th>Matches</th><th>Protection</th></tr></thead><tbody>${rows}</tbody></table>
         <button class="btn btn-primary" id="rs-apply-btn" type="button" style="margin-top:14px;">Confirm &amp; add points to all ${calc.players.length} players</button>
-        <div class="hint" style="margin-top:8px;">Confirming also marks the tournament completed and sets its Champion.</div>
+        <div class="hint" style="margin-top:8px;">Protection (last column) is already included in Points and Change: champions finish at least +20, the runner-up +10 and third place 0. Confirming also marks the tournament completed and sets its Champion.</div>
         ${rsImageButtonsHtml()}`;
     } catch (err) {
       console.error(err);
