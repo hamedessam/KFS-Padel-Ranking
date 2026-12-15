@@ -1672,3 +1672,25 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 .rv-rec { flex: none; text-align: center; font-family: var(--font-mono); font-weight: 700; font-size: 14px; }
 .rv-rec small { display: block; font-family: var(--font-body, inherit); font-weight: 400; font-size: 9.5px; color: var(--text-soft); white-space: nowrap; }
 .rv-empty { font-size: 12.5px; color: var(--text-soft); margin-top: 10px; line-height: 1.6; }
+
+
+/* ---------- champions: trophy by the name, gold badge on the photo, home banner ---------- */
+.champ-titles { display: inline-flex; align-items: center; gap: 2px; margin-inline-start: 6px; color: var(--gold); font-family: var(--font-mono); font-size: 12px; font-weight: 700; flex-shrink: 0; vertical-align: middle; }
+.lb-name.lb-name-champ { display: flex; align-items: center; }
+.lb-name-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.avatar.champ, .lb-avatar.champ, .podium-avatar.champ { position: relative; overflow: visible; }
+.avatar.champ img, .lb-avatar.champ img, .podium-avatar.champ img { border-radius: 50%; }
+.avatar.champ::after, .lb-avatar.champ::after, .podium-avatar.champ::after {
+  content: ""; position: absolute; inset-inline-end: -4px; bottom: -4px; width: 15px; height: 15px; border-radius: 50%;
+  background: var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 18'%3E%3Cpolygon points='2,16 0,4 7,9 13,1 19,9 26,4 24,16' fill='%23000'/%3E%3C/svg%3E") center / 9px no-repeat;
+  border: 1.5px solid var(--bg);
+}
+.podium-avatar.champ::after { width: 18px; height: 18px; background-size: 11px; }
+.avatar-xl.champ::after { width: 28px; height: 28px; background-size: 16px; inset-inline-end: 0; bottom: 0; border-width: 2px; }
+.champ-banner { margin-top: 14px; padding: 14px; text-align: center; background: var(--panel); border: 1px solid rgba(227,183,78,0.5); border-radius: var(--radius); }
+.champ-label { display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--gold); font-size: 12px; font-weight: 800; letter-spacing: .5px; }
+.champ-sub { margin-top: 4px; font-size: 12.5px; color: var(--text-soft); }
+.champ-pair { display: flex; justify-content: center; gap: 22px; margin-top: 12px; }
+.champ-p { background: none; border: 0; padding: 0; color: var(--text); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 6px; font-family: inherit; }
+.champ-av { width: 56px; height: 56px; font-size: 20px; border: 2px solid var(--gold); }
+.champ-n { font-size: 13.5px; font-weight: 700; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

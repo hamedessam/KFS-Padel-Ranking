@@ -439,3 +439,12 @@ export function aggregateUsage(docs) {
     installed: list.filter((p) => p.pwa).length
   };
 }
+
+// champions of the most recent tournament: the winning pair of the newest "Final" (finals = normalizeMatches output)
+export function latestChampions(finals) {
+  let best = null;
+  finals.forEach((m) => { if (!best || m.at > best.at) best = m; });
+  if (!best) return null;
+  const w = best.g1 > best.g2;
+  return { tid: best.tid, at: best.at, ids: w ? best.t1 : best.t2, score: w ? [best.g1, best.g2] : [best.g2, best.g1] };
+}

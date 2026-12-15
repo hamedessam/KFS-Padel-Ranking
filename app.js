@@ -3,7 +3,7 @@ import {
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential
 } from "./firebase-config.js";
 import { registerPlayer, unregisterPlayer, addPartner, fetchTeams, findTeamOf, requestToJoinTeam, cancelJoinRequest, acceptJoinRequest, declineJoinRequest, getOpenTeams, myPendingRequestTeams, myIncomingRequests } from "./teams.js";
-import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance } from "./utils.js";
+import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions } from "./utils.js";
 import { t, getLang, setLang, applyStaticTranslations } from "./i18n.js";
 import { trackStart, trackStop, trackProfile, trackEvent } from "./tracker.js";
 
@@ -170,6 +170,8 @@ function refreshProfileDisplay(player) {
   $("pf-avatar").innerHTML = avatarHtml(player);
   $("pf-avatar").classList.toggle("founding-ring", isFoundingMember(player));
   $("pf-name").textContent = player.name || "—";
+  paintChamp("pf", player);
+  primeChampions(() => { if (currentPlayer && currentPlayer.id === player.id) paintChamp("pf", player); });
   $("pf-code").textContent = player.playerCode || "—";
   $("pf-team-chip").classList.toggle("hidden", !player.teamMember);
 
@@ -389,6 +391,8 @@ function renderPlayerView(p) {
   const fam = lbRankFamily(p);
   if (fam) av.dataset.rank = fam; else delete av.dataset.rank;
   $("pv-name").textContent = p.name || "—";
+  paintChamp("pv", p);
+  primeChampions(() => { if (viewedPlayer && viewedPlayer.id === p.id) paintChamp("pv", p); });
   $("pv-code").textContent = p.playerCode || "—";
   $("pv-team-chip").classList.toggle("hidden", !p.teamMember);
   renderBadges(p, "pv-badges");
@@ -497,13 +501,60 @@ async function loadMyMatches() {
   return list;
 }
 
+let finalsInflight = null; // screens that ask at the same moment share one query
 async function loadFinalTitles() {
   const c = h2hCache.finals;
   if (c && Date.now() - c.at < 600000) return c.map;
-  const snap = await withRecovery(() => getDocs(query(collection(db, "matches"), where("round", "==", "Final"))), 15000);
-  const map = titleCounts(normalizeMatches(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
-  h2hCache.finals = { at: Date.now(), map };
-  return map;
+  if (!finalsInflight) {
+    finalsInflight = (async () => {
+      const snap = await withRecovery(() => getDocs(query(collection(db, "matches"), where("round", "==", "Final"))), 15000);
+      const finals = normalizeMatches(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const map = titleCounts(finals);
+      h2hCache.finals = { at: Date.now(), map, latest: latestChampions(finals) };
+      return map;
+    })().finally(() => { finalsInflight = null; });
+  }
+  return finalsInflight;
+}
+
+// ---------------- champions: trophy + title count by the name, gold badge on the photo, home banner ----------------
+// Everything comes from the "Final" matches (same cached query as the head-to-head titles) — nothing is stored or granted by hand.
+const titlesOf = (id) => (h2hCache.finals && h2hCache.finals.map.get(id) ? h2hCache.finals.map.get(id).champ : 0);
+const isReigning = (id) => !!(h2hCache.finals && h2hCache.finals.latest && h2hCache.finals.latest.ids.includes(id));
+const champTitlesHtml = (id) => { const n = titlesOf(id); return n ? `<span class="champ-titles" dir="ltr">${TROPHY_SVG}&times;${n}</span>` : ""; };
+const champClass = (id) => (isReigning(id) ? " champ" : "");
+let champFailAt = 0;
+// screens draw with whatever is cached; if the finals aren't loaded yet they load once, then `rerender` runs
+function primeChampions(rerender) {
+  if (h2hCache.finals && Date.now() - h2hCache.finals.at < 600000) return;
+  if (Date.now() - champFailAt < 60000) return;
+  loadFinalTitles().then(rerender).catch(() => { champFailAt = Date.now(); });
+}
+function paintChamp(pfx, p) {
+  $(`${pfx}-avatar`).classList.toggle("champ", isReigning(p.id));
+  const nm = $(`${pfx}-name`);
+  nm.querySelectorAll(".champ-titles").forEach((n) => n.remove());
+  nm.insertAdjacentHTML("beforeend", champTitlesHtml(p.id));
+}
+$("hm-champions").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-player-id]");
+  if (el) openPlayerView(el.dataset.playerId);
+});
+async function renderChampBanner(players, tournamentsReady) {
+  const box = $("hm-champions");
+  try {
+    await loadFinalTitles();
+    const latest = h2hCache.finals && h2hCache.finals.latest;
+    const champs = latest ? latest.ids.map((id) => players.find((p) => p.id === id)).filter(Boolean) : [];
+    if (!champs.length) { box.classList.add("hidden"); return; }
+    await tournamentsReady;
+    const tr = (tournamentsCache || []).find((x) => x.id === latest.tid);
+    const sub = [tr && tr.name ? h2hEsc(tr.name) : "", dateLabel(latest.at)].filter(Boolean).join(" · ");
+    box.innerHTML = `<div class="champ-label">${TROPHY_SVG}<span data-i18n="champ_banner_label">${t("champ_banner_label")}</span></div>
+      ${sub ? `<div class="champ-sub">${sub}</div>` : ""}
+      <div class="champ-pair">${champs.map((p) => `<button class="champ-p" type="button" data-player-id="${p.id}"><span class="avatar champ-av">${avatarHtml(p)}</span><span class="champ-n">${h2hEsc(p.name || "—")}</span></button>`).join("")}</div>`;
+    box.classList.remove("hidden");
+  } catch (err) { box.classList.add("hidden"); }
 }
 
 const playerNameOf = (id) => {
@@ -1072,10 +1123,11 @@ async function loadHome() {
   paintRankCard("hm", currentPlayer);
 
   loadAnnouncement();
-  loadHomeTournaments();
+  const tournamentsReady = Promise.resolve(loadHomeTournaments()).catch(() => {});
 
   try {
     const data = await ensureLeaderboardData();
+    renderChampBanner(data, tournamentsReady);
     const mine = data.find((p) => p.id === currentPlayer.id);
     const isInactive = !!(mine && mine.inactive);
     $("hm-rank-value").textContent = mine ? (isInactive ? t("inactive_label") : `#${mine.rank} ${t("of")} ${leaderboardActiveCount}`) : "—";
@@ -1153,7 +1205,7 @@ function podiumHtml(players) {
     const tier = fam ? `${rankEmblemSvg(fam, tierMeta(tierFromPoints(p.ratingPoints)).level, 14)}<span>${tierLabelFor(p)}</span>` : "";
     return `<div class="podium-col pos${pos}${me ? " me" : ""}"${attr} data-player-id="${p.id}">
       ${pos === 1 ? crown : ""}
-      <div class="podium-avatar${isFoundingMember(p) ? " founding-ring" : ""}"${attr}>${avatarHtml(p)}</div>
+      <div class="podium-avatar${isFoundingMember(p) ? " founding-ring" : ""}${champClass(p.id)}"${attr}>${avatarHtml(p)}</div>
       <div class="podium-name">${teamMiniHtml(p)}<span class="podium-name-text">${p.name || "—"}</span></div>
       <div class="podium-tier">${tier}</div>
       <div class="podium-pts">${Math.round(p.ratingPoints ?? 0)}</div>
@@ -1164,6 +1216,7 @@ function podiumHtml(players) {
 }
 
 function renderTopPlayers(list) {
+  primeChampions(() => renderTopPlayers(list));
   $("hm-top-players").innerHTML = podiumHtml(list);
 }
 
@@ -1874,6 +1927,7 @@ function buildLeaderboardFilterBar(data) {
 }
 
 function renderLeaderboard(data) {
+  primeChampions(() => renderLeaderboard(leaderboardCache || data));
   const listEl = $("lb-list");
   buildLeaderboardFilterBar(data);
 
@@ -1904,11 +1958,13 @@ function renderLeaderboard(data) {
     if (lbRankFamily(p)) li.dataset.rank = lbRankFamily(p);
     li.dataset.playerId = p.id;
     const rankClass = !inactive && leaderboardFilter !== "all" && p.rank <= 3 ? "chip" : "";
+    const nameInner = `${founding ? '<span class="founding-star" title="Founding Member">🌟</span> ' : ""}${teamMiniHtml(p)}${p.name || "—"}${isMe ? " " + t("you_suffix") : ""}`;
+    const titles = champTitlesHtml(p.id);
     li.innerHTML = `
       <span class="lb-rank ${rankClass}">${inactive ? "—" : p.rank}</span>
-      <span class="lb-avatar${founding ? " founding-ring" : ""}"${lbRankAttr(p)}>${avatarHtml(p)}</span>
+      <span class="lb-avatar${founding ? " founding-ring" : ""}${champClass(p.id)}"${lbRankAttr(p)}>${avatarHtml(p)}</span>
       <span class="lb-mid">
-        <div class="lb-name">${founding ? '<span class="founding-star" title="Founding Member">🌟</span> ' : ""}${teamMiniHtml(p)}${p.name || "—"}${isMe ? " " + t("you_suffix") : ""}</div>
+        <div class="lb-name${titles ? " lb-name-champ" : ""}">${titles ? `<span class="lb-name-txt">${nameInner}</span>${titles}` : nameInner}</div>
         <div class="lb-tier">${lbTierHtml(p)}</div>
       </span>
       ${inactive
