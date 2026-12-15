@@ -20,7 +20,16 @@ function withTimeout(promise, ms) {
   });
 }
 
-async function resetConnection() {
+// One reset at a time, and none right after another: several screens timing out together used to reset the
+// connection over and over, which cut off the other screens' queries that were still running.
+let resetting = null, lastResetAt = 0;
+function resetConnection() {
+  if (resetting) return resetting;
+  if (Date.now() - lastResetAt < 8000) return Promise.resolve();
+  resetting = resetConnectionNow().finally(() => { lastResetAt = Date.now(); resetting = null; });
+  return resetting;
+}
+async function resetConnectionNow() {
   try {
     await withTimeout(disableNetwork(db), 4000);
     await withTimeout(enableNetwork(db), 4000);
@@ -1354,12 +1363,23 @@ function statusLabel(status) {
   return t("status_completed");
 }
 
+// Screens that ask at the same moment share one query. If that query has been hanging for more than 5 s a new
+// one is sent instead of waiting on the stuck one (so opening the tab again really tries again).
+let tournamentsInflight = null, tournamentsInflightAt = 0;
 async function ensureTournamentsData(forceRefresh = false) {
   if (tournamentsCache && !forceRefresh) return tournamentsCache;
-  const q = query(collection(db, "tournaments"), orderBy("createdAt", "desc"));
-  const snap = await getDocs(q);
-  tournamentsCache = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  return tournamentsCache;
+  if (!tournamentsInflight || Date.now() - tournamentsInflightAt > 5000) {
+    const q = query(collection(db, "tournaments"), orderBy("createdAt", "desc"));
+    const mine = (async () => {
+      const snap = await getDocs(q);
+      tournamentsCache = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      return tournamentsCache;
+    })();
+    tournamentsInflight = mine; tournamentsInflightAt = Date.now();
+    const done = () => { if (tournamentsInflight === mine) tournamentsInflight = null; };
+    mine.then(done, done);
+  }
+  return tournamentsInflight;
 }
 
 // One small rank pill per rank the tournament is open to (nothing for open ones)
@@ -1412,10 +1432,28 @@ async function loadHomeTournaments() {
   }
 }
 
+// What changes what the list shows (used to skip a pointless redraw after the background refresh)
+const tourSig = (list) => (list || []).map((x) => [x.id, x.name, x.status, x.championName, (x.participantIds || []).length, (x.waitingList || []).length, x.registrationDeadline?.seconds].join("|")).join(",");
+let tourSeq = 0; // each time the tab is opened; a slower, older load never overrides the newest one
 async function loadTournamentsTab(useCache = false) {
+  let mySeq = tourSeq;
+  if (!useCache) {
+    mySeq = ++tourSeq;
+    if (tournamentsCache) {
+      // We already have the list: draw it right now, then refresh behind it. If the connection stalls nothing
+      // visible happens (no endless "Loading..."); if the data changed the list is redrawn once.
+      const before = tourSig(tournamentsCache);
+      loadTournamentsTab(true);
+      withRecovery(() => ensureTournamentsData(true)).then(() => {
+        if (mySeq === tourSeq && !$("tab-tournaments").classList.contains("hidden") && tourSig(tournamentsCache) !== before) loadTournamentsTab(true);
+      }).catch((err) => console.error(err));
+      return;
+    }
+  }
   const loadingEl = $("tr-loading");
   const listEl = $("tr-list");
   const emptyEl = $("tr-empty");
+  if (!loadingEl.querySelector(".spinner")) loadingEl.innerHTML = `<span class="spinner"></span> <span data-i18n="loading">${t("loading")}</span>`; // after a "Try again" message
   loadingEl.classList.remove("hidden");
   listEl.classList.add("hidden");
   emptyEl.classList.add("hidden");
@@ -1423,6 +1461,7 @@ async function loadTournamentsTab(useCache = false) {
   const getTeams = makeTeamsMemo();
   try {
     const all = await withRecovery(() => ensureTournamentsData(!useCache));
+    if (mySeq !== tourSeq) return; // the tab was opened again meanwhile — that newer load draws the list
     loadingEl.classList.add("hidden");
     if (all.length === 0) {
       emptyEl.classList.remove("hidden");
@@ -1511,6 +1550,7 @@ async function loadTournamentsTab(useCache = false) {
     loadRequestsSubtab(getTeams); // keeps the "Requests" badge fresh in the background
   } catch (err) {
     console.error(err);
+    if (mySeq !== tourSeq) return;
     showRetry(loadingEl, () => loadTournamentsTab(useCache));
   }
 }
