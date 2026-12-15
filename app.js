@@ -3,7 +3,7 @@ import {
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential
 } from "./firebase-config.js";
 import { registerPlayer, unregisterPlayer, addPartner, fetchTeams, findTeamOf, requestToJoinTeam, cancelJoinRequest, acceptJoinRequest, declineJoinRequest, getOpenTeams, myPendingRequestTeams, myIncomingRequests } from "./teams.js";
-import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions } from "./utils.js";
+import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions, finalsHistory, titleBoard } from "./utils.js";
 import { t, getLang, setLang, applyStaticTranslations } from "./i18n.js";
 import { trackStart, trackStop, trackProfile, trackEvent } from "./tracker.js";
 
@@ -69,6 +69,9 @@ const pvFormCache = new Map();
 const viewRules = $("view-rules");
 let rulesOverlayOpen = false;
 let rulesOverlayScroll = 0;
+const viewHall = $("view-hall");
+let hallOpen = false;
+let hallScroll = 0;
 
 let currentPlayer = null; // { id, ...data }
 let lastTabBeforeSettings = "home";
@@ -264,6 +267,8 @@ function showLogin() {
   viewedPlayer = null;
   viewRules.classList.add("hidden");
   rulesOverlayOpen = false;
+  viewHall.classList.add("hidden");
+  hallOpen = false;
   viewApp.classList.add("hidden");
   viewSettings.classList.add("hidden");
   tabbar.classList.add("hidden");
@@ -295,6 +300,10 @@ settingsBackBtn.addEventListener("click", () => {
   }
   if (rulesOverlayOpen) {
     closeRulesView();
+    return;
+  }
+  if (hallOpen) {
+    closeHallView();
     return;
   }
   viewSettings.classList.add("hidden");
@@ -510,7 +519,7 @@ async function loadFinalTitles() {
       const snap = await withRecovery(() => getDocs(query(collection(db, "matches"), where("round", "==", "Final"))), 15000);
       const finals = normalizeMatches(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       const map = titleCounts(finals);
-      h2hCache.finals = { at: Date.now(), map, latest: latestChampions(finals) };
+      h2hCache.finals = { at: Date.now(), map, latest: latestChampions(finals), history: finalsHistory(finals) };
       return map;
     })().finally(() => { finalsInflight = null; });
   }
@@ -535,7 +544,106 @@ function paintChamp(pfx, p) {
   const nm = $(`${pfx}-name`);
   nm.querySelectorAll(".champ-titles").forEach((n) => n.remove());
   nm.insertAdjacentHTML("beforeend", champTitlesHtml(p.id));
+  paintCabinet(pfx, p);
 }
+
+// ---------------- trophy cabinet (profile) ----------------
+// One row per Final the player reached (won or lost), newest first. Same cached Final matches as the titles — nothing extra is read.
+let cabNamesAt = 0;
+function cabinetHtml(id) {
+  const hist = (h2hCache.finals && h2hCache.finals.history) || [];
+  const mine = hist.filter((r) => r.win.includes(id) || r.lose.includes(id));
+  if (!mine.length) return "";
+  const nWin = mine.filter((r) => r.win.includes(id)).length;
+  const tName = (tid) => (tournamentsCache || []).find((x) => x.id === tid)?.name || "";
+  const rows = mine.map((r) => {
+    const won = r.win.includes(id);
+    const partner = (won ? r.win : r.lose).find((x) => x !== id);
+    const sub = [dateLabel(r.at), partner ? t("cab_with").replace("{name}", h2hEsc(playerNameOf(partner))) : ""].filter(Boolean).join(" · ");
+    return `<div class="rv-row cab-row"><span class="rv-ic ${won ? "gold" : "silver"}">${TROPHY_SVG}</span>
+      <span class="rv-tx"><b>${h2hEsc(tName(r.tid) || t("cab_tournament"))}</b><small>${sub}</small></span>
+      <span class="rv-rec" dir="ltr">${won ? r.score[0] : r.score[1]} – ${won ? r.score[1] : r.score[0]}<small>${t(won ? "cab_champion" : "cab_runner")}</small></span></div>`;
+  }).join("");
+  return `<div class="rv-hd"><span>${TROPHY_SVG} ${t("cab_title")}</span><small>${t("cab_summary").replace("{c}", nWin).replace("{r}", mine.length - nWin)}</small></div>${rows}`;
+}
+function paintCabinet(pfx, p) {
+  const box = $(`${pfx}-cabinet`);
+  if (!box) return;
+  const html = cabinetHtml(p.id);
+  box.innerHTML = html;
+  box.classList.toggle("hidden", !html);
+  // tournament names come from the Tournaments data; load it once if nothing else has
+  if (html && !tournamentsCache && Date.now() - cabNamesAt > 60000) {
+    cabNamesAt = Date.now();
+    ensureTournamentsData().then(() => {
+      const cur = pfx === "pf" ? currentPlayer : viewedPlayer;
+      if (cur && cur.id === p.id) paintCabinet(pfx, p);
+    }).catch(() => {});
+  }
+}
+
+// ---------------- Hall of Fame page (opened from the Leaderboard tab) ----------------
+function hallHtml() {
+  const f = h2hCache.finals, hist = (f && f.history) || [];
+  if (!hist.length) return `<div class="rv-empty">${t("hall_empty")}</div>`;
+  const nameOf = (id) => { const p = playerOf(id); return h2hEsc(p ? p.name || "—" : "—"); };
+  const avOf = (id) => { const p = playerOf(id); return p ? avatarHtml(p) : "?"; };
+  const tName = (tid) => (tournamentsCache || []).find((x) => x.id === tid)?.name || "";
+  let rank = 0;
+  const board = titleBoard(f.map).map((x, i, a) => {
+    rank = i > 0 && a[i - 1].champ === x.champ && a[i - 1].runner === x.runner ? rank : i + 1;
+    return `<button class="hall-row" type="button" data-player-id="${h2hEsc(x.id)}">
+      <span class="hall-n">${rank}</span><span class="avatar hall-av${champClass(x.id)}">${avOf(x.id)}</span>
+      <span class="hall-nm">${nameOf(x.id)}</span>
+      ${x.runner ? `<small class="hall-rn">${t("h2h_runner").replace("{n}", x.runner)}</small>` : ""}
+      <span class="champ-titles" dir="ltr">${TROPHY_SVG}&times;${x.champ}</span></button>`;
+  }).slice(0, 10).join("");
+  const cards = hist.map((r) => `<div class="hall-t">
+      <div class="hall-t-hd"><b>${TROPHY_SVG}${h2hEsc(tName(r.tid) || t("cab_tournament"))}</b><small>${dateLabel(r.at)}</small></div>
+      <div class="champ-pair">${r.win.map((id) => `<button class="champ-p" type="button" data-player-id="${h2hEsc(id)}"><span class="avatar champ-av">${avOf(id)}</span><span class="champ-n">${nameOf(id)}</span></button>`).join("")}</div>
+      <div class="hall-score" dir="ltr">${r.score[0]} – ${r.score[1]}</div>
+      <div class="hall-ru">${t("hall_runner")}: ${r.lose.map(nameOf).join(" + ")}</div></div>`).join("");
+  return `${board ? `<div class="hall-sec">${t("hall_most")}</div>${board}` : ""}<div class="hall-sec">${t("hall_all")}</div>${cards}`;
+}
+async function renderHall() {
+  const body = $("hall-body");
+  if (!(h2hCache.finals && h2hCache.finals.history)) body.innerHTML = '<span class="spinner"></span>';
+  try {
+    await Promise.all([loadFinalTitles(), leaderboardCache ? null : ensureLeaderboardData(), ensureTournamentsData().catch(() => {})]);
+    if (hallOpen) body.innerHTML = hallHtml();
+  } catch (err) {
+    console.error(err);
+    if (hallOpen) body.innerHTML = `<div class="rv-empty">${t("leaderboard_err")}</div>`;
+  }
+}
+function openHallView() {
+  const scroller = document.querySelector(".content-scroll");
+  hallScroll = scroller.scrollTop;
+  viewApp.classList.add("hidden");
+  tabbar.classList.add("hidden");
+  settingsBtn.classList.add("hidden");
+  settingsBackBtn.classList.remove("hidden");
+  viewHall.classList.remove("hidden");
+  hallOpen = true;
+  scroller.scrollTop = 0;
+  renderHall();
+}
+function closeHallView() {
+  viewHall.classList.add("hidden");
+  viewApp.classList.remove("hidden");
+  tabbar.classList.remove("hidden");
+  settingsBtn.classList.remove("hidden");
+  settingsBackBtn.classList.add("hidden");
+  hallOpen = false;
+  document.querySelector(".content-scroll").scrollTop = hallScroll;
+}
+$("hall-entry").addEventListener("click", openHallView);
+$("hall-body").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-player-id]");
+  if (!el) return;
+  closeHallView(); // back from the profile lands on the Leaderboard, where the page was opened
+  openPlayerView(el.dataset.playerId);
+});
 $("hm-champions").addEventListener("click", (e) => {
   const el = e.target.closest("[data-player-id]");
   if (el) openPlayerView(el.dataset.playerId);
@@ -824,6 +932,7 @@ function switchLanguage(lang) {
     loadHome(); // safe: only updates Home tab content, no view/tab navigation
     if (playerOverlayOpen && viewedPlayer) renderPlayerView(viewedPlayer);
     if (rulesOverlayOpen) renderRules();
+    if (hallOpen) renderHall();
   }
 }
 

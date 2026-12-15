@@ -440,6 +440,25 @@ export function aggregateUsage(docs) {
   };
 }
 
+// one row per tournament, newest first: winning pair, runners-up and the Final score (finals = normalizeMatches output)
+export function finalsHistory(finals) {
+  const seen = new Set(), out = [];
+  finals.forEach((m) => {
+    if (m.tid && seen.has(m.tid)) return; // same rule as titleCounts: each tournament counts once
+    seen.add(m.tid);
+    const w = m.g1 > m.g2;
+    out.push({ tid: m.tid, at: m.at, win: w ? m.t1 : m.t2, lose: w ? m.t2 : m.t1, score: w ? [m.g1, m.g2] : [m.g2, m.g1] });
+  });
+  return out.sort((a, b) => b.at - a.at);
+}
+
+// players with at least one title, most titles first (runner-ups break ties): [{ id, champ, runner }]
+export function titleBoard(map) {
+  return Array.from(map, ([id, v]) => ({ id, champ: v.champ, runner: v.runner }))
+    .filter((x) => x.champ > 0)
+    .sort((a, b) => b.champ - a.champ || b.runner - a.runner);
+}
+
 // champions of the most recent tournament: the winning pair of the newest "Final" (finals = normalizeMatches output)
 export function latestChampions(finals) {
   let best = null;
