@@ -1,9 +1,10 @@
 import {
   db, collection, doc, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
-  query, orderBy, where, runTransaction, writeBatch, increment, arrayUnion, serverTimestamp,
+  query, orderBy, where, runTransaction, writeBatch, increment, arrayUnion, serverTimestamp, Timestamp,
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged
 } from "./firebase-config.js";
 import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily, rankEmblemSvg, cairoDay, aggregateUsage } from "./utils.js";
+import { monthRange, computeMonthly, drawDesign } from "./designs.js";
 import { fetchTeams, assignToSlot, removeFromTeam, unregisterPlayer, setTeamGroup, setTeamGroups } from "./teams.js";
 import {
   checkReadiness, generateGroupFixtures, deriveBracket, groupCountOf, computeTournamentPoints, fixturePlayerIds, balanceGroups,
@@ -280,6 +281,89 @@ $("st-refresh").addEventListener("click", loadStats);
 $("st-range").addEventListener("change", loadStats);
 document.querySelector('[data-admin-tab="stats"]').addEventListener("click", () => {
   if (!$("st-body").innerHTML) loadStats();
+});
+
+// ---------------- Designs tab (monthly pictures, made by designs.js) ----------------
+// Reads one month of matches / rating history only when "Load month" is pressed (a few hundred reads).
+const ds = { result: null, ym: "" };
+$("ds-month").value = cairoDay().slice(0, 7);
+
+async function loadDesignsMonth() {
+  hideMsg($("ds-error"));
+  const ym = $("ds-month").value;
+  if (!/^\d{4}-\d{2}$/.test(ym)) { showMsg($("ds-error"), "Pick a month first."); return; }
+  $("ds-loading").classList.remove("hidden");
+  $("ds-list").innerHTML = ""; $("ds-out").innerHTML = ""; $("ds-info").textContent = "";
+  try {
+    const { start, end } = monthRange(ym);
+    const inRange = (col) => getDocs(query(collection(db, col), where("createdAt", ">=", Timestamp.fromMillis(start)), where("createdAt", "<", Timestamp.fromMillis(end))));
+    const [mSnap, hSnap, pSnap, tSnap, cfg] = await Promise.all([inRange("matches"), inRange("ratingHistory"), getDocs(collection(db, "players")), getDocs(collection(db, "tournaments")), getDoc(APP_SETTINGS_REF)]);
+    const plain = (snap, pick) => { const out = []; snap.forEach((d) => out.push(pick ? pick(d) : { id: d.id, ...d.data() })); return out; };
+    ds.result = computeMonthly({
+      ym,
+      players: plain(pSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, ratingPoints: x.ratingPoints ?? null }; }),
+      matches: plain(mSnap), history: plain(hSnap),
+      tournaments: plain(tSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, pointsApplied: x.pointsApplied, appliedSummary: x.appliedSummary }; }),
+      tiersEnabled: cfg.exists() ? !!cfg.data().tiersEnabled : false
+    });
+    ds.ym = ym;
+    const c = ds.result.counts;
+    $("ds-info").textContent = `${ds.result.label}: ${c.matches} matches, ${c.history} rating records, ${c.players} players.`;
+    renderDesignsList();
+  } catch (err) {
+    console.error(err);
+    showMsg($("ds-error"), "Couldn't load the month. Check your connection and try again.");
+  } finally {
+    $("ds-loading").classList.add("hidden");
+  }
+}
+
+function renderDesignsList() {
+  const groups = [];
+  ds.result.designs.forEach((d) => { let g = groups.find((x) => x.name === d.group); if (!g) { g = { name: d.group, items: [] }; groups.push(g); } g.items.push(d); });
+  $("ds-list").innerHTML = groups.map((g) => `<h2 style="font-size:15px; margin:22px 0 4px;">${escapeHtml(g.name)}</h2>` + g.items.map((d) => `
+    <div style="display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--border); ${d.available ? "" : "opacity:.5;"}">
+      <div style="flex:1; min-width:0;">
+        <div style="font-weight:700; font-size:14px;">${escapeHtml(d.title)}</div>
+        <div style="font-size:12px; color:var(--text-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(d.available ? d.preview || "" : d.note || "")}</div>
+      </div>
+      ${d.available ? `<button class="btn btn-ghost btn-sm" data-ds-make="${escapeHtml(d.id)}" data-ds-format="post" type="button">Post</button><button class="btn btn-ghost btn-sm" data-ds-make="${escapeHtml(d.id)}" data-ds-format="story" type="button">Story</button>` : ""}
+    </div>`).join("")).join("");
+}
+
+async function makeDesign(id, format) {
+  const out = $("ds-out"), d = ds.result && ds.result.designs.find((x) => x.id === id);
+  if (!d || !d.available) return;
+  out.innerHTML = '<span class="spinner"></span> Creating the image...';
+  try {
+    const canvas = document.createElement("canvas");
+    await drawDesign(canvas, d, format);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    const url = URL.createObjectURL(blob), fileName = `padel-x-${id}-${ds.ym}-${format}.png`;
+    out.innerHTML = `<img src="${url}" alt="${escapeHtml(d.title)}" style="width:100%; max-width:440px; border-radius:14px; border:1px solid var(--border); display:block;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+        <a class="btn btn-primary btn-sm" href="${url}" download="${fileName}">Download image</a>
+        <button class="btn btn-ghost btn-sm" id="ds-share" type="button">Share…</button>
+      </div>
+      <div class="hint" style="margin-top:6px;">${format === "story" ? "1080×1920 — made for an Instagram story." : "1080×1350 — made for an Instagram post."}</div>`;
+    out.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    $("ds-share").addEventListener("click", async () => {
+      const file = new File([blob], fileName, { type: "image/png" });
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: d.title }); } catch (e) { /* cancelled */ }
+      } else {
+        showMsg($("ds-error"), "Sharing isn't available in this browser — use Download image.");
+      }
+    });
+  } catch (err) {
+    console.error(err);
+    out.innerHTML = '<div class="msg error show">Something went wrong creating the image. Try again.</div>';
+  }
+}
+$("ds-load").addEventListener("click", loadDesignsMonth);
+$("ds-list").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-ds-make]");
+  if (b) { hideMsg($("ds-error")); makeDesign(b.dataset.dsMake, b.dataset.dsFormat); }
 });
 
 $("admin-logout").addEventListener("click", async () => {

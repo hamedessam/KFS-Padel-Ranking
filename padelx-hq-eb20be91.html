@@ -53,6 +53,7 @@
         <button class="admin-tab-btn" data-admin-tab="market" type="button">Market</button>
         <button class="admin-tab-btn" data-admin-tab="rules" type="button">Rules</button>
         <button class="admin-tab-btn" data-admin-tab="stats" type="button">Stats</button>
+        <button class="admin-tab-btn" data-admin-tab="designs" type="button">Designs</button>
               </div>
 
       <!-- ============ TAB: OVERVIEW ============ -->
@@ -654,6 +655,24 @@
           <div class="msg error" id="st-error" style="white-space:pre-line;"></div>
           <div class="hidden" id="st-loading" style="font-size:13px; color:var(--text-soft); margin-top:12px;"><span class="spinner"></span> Loading...</div>
           <div id="st-body"></div>
+        </div>
+      </div>
+
+      <!-- ============ TAB: DESIGNS ============ -->
+      <div class="admin-tab-panel hidden" id="admin-tab-designs">
+        <div class="panel">
+          <h1>Monthly designs</h1>
+          <p class="sub">Instagram / WhatsApp pictures for a month, made from the real matches and points. A month counts the tournaments whose results were confirmed in it. #1 and Top 3 use the players' points <b>right now</b>, so make them on the last day of the month or before the next tournament is confirmed. Everything else is exact for the month you pick.</p>
+          <div class="field">
+            <label for="ds-month">Month</label>
+            <input type="month" id="ds-month">
+          </div>
+          <button class="btn btn-primary" id="ds-load" type="button">Load month</button>
+          <div class="msg error" id="ds-error" style="white-space:pre-line;"></div>
+          <div class="hidden" id="ds-loading" style="font-size:13px; color:var(--text-soft); margin-top:12px;"><span class="spinner"></span> Loading...</div>
+          <div id="ds-info" class="hint" style="margin-top:12px;"></div>
+          <div id="ds-list"></div>
+          <div id="ds-out" style="margin-top:14px;"></div>
         </div>
       </div>
 
