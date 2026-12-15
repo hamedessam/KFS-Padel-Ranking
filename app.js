@@ -381,11 +381,21 @@ function updateProductTotal(item) {
 // position, playing side, member since. Deliberately NOT shown: points history,
 // opponents, coins, purchases, phone number. Data comes from the already-loaded
 // leaderboard (no extra read); only the "last 5" needs one small query (cached 2 min).
+// tap another player's photo to see it big; tap anywhere to close
+$("pv-avatar").addEventListener("click", () => {
+  const img = $("pv-avatar").querySelector("img");
+  if (!img) return;
+  $("avatar-lightbox-img").src = img.src;
+  $("avatar-lightbox").classList.remove("hidden");
+});
+$("avatar-lightbox").addEventListener("click", () => $("avatar-lightbox").classList.add("hidden"));
+
 function renderPlayerView(p) {
   viewedPlayer = p;
   const av = $("pv-avatar");
   av.innerHTML = avatarHtml(p);
   av.classList.toggle("founding-ring", isFoundingMember(p));
+  av.classList.toggle("zoomable", !!p.avatarUrl);
   const fam = lbRankFamily(p);
   if (fam) av.dataset.rank = fam; else delete av.dataset.rank;
   $("pv-name").textContent = p.name || "—";
@@ -459,6 +469,7 @@ async function openPlayerView(playerId) {
 }
 
 function closePlayerView() {
+  $("avatar-lightbox").classList.add("hidden");
   viewPlayer.classList.add("hidden");
   viewApp.classList.remove("hidden");
   tabbar.classList.remove("hidden");
