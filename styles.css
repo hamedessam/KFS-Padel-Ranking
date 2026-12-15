@@ -1486,11 +1486,6 @@ table.players tr:last-child td { border-bottom: none; }
    ========================================================================== */
 [data-player-id] { cursor: pointer; }
 .avatar-xl { width: 96px; height: 96px; font-size: 34px; }
-.avatar.zoomable { cursor: zoom-in; }
-.avatar-lightbox { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.92); display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
-.avatar-lightbox.hidden { display: none; }
-.avatar-lightbox img { width: min(88vw, 480px); height: min(88vw, 480px); object-fit: cover; border-radius: 28px; border: 2px solid rgba(245,243,234,0.18); box-shadow: 0 20px 60px rgba(0,0,0,0.6); }
-.avatar-lightbox-x { position: absolute; top: 18px; right: 18px; width: 44px; height: 44px; border-radius: 50%; border: 1.5px solid var(--border); background: var(--panel); color: var(--text); font-size: 26px; line-height: 1; cursor: pointer; }
 .pv-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; margin-bottom: 14px; }
 .pv-form { display: inline-flex; gap: 6px; align-items: center; }
 .pv-dot {
