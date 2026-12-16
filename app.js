@@ -201,7 +201,7 @@ function refreshProfileDisplay(player) {
 
   const memberSince = player.createdAt?.toDate ? player.createdAt.toDate() : null;
   $("pf-member-since").textContent = memberSince
-    ? memberSince.toLocaleDateString(getLang() === "ar" ? "ar-EG" : "en-US", { month: "short", year: "numeric" })
+    ? memberSince.toLocaleDateString(getLang() === "ar" ? "ar-EG" : "en-US", { day: "numeric", month: "short", year: "numeric" })
     : "—";
 
   renderBadges(player);
@@ -428,7 +428,7 @@ function renderPlayerView(p) {
   $("pv-side").textContent = p.playingSide ? t(`side_${p.playingSide}`) : "—";
   const since = p.createdAt?.toDate ? p.createdAt.toDate() : null;
   $("pv-member-since").textContent = since
-    ? since.toLocaleDateString(getLang() === "ar" ? "ar-EG" : "en-US", { month: "short", year: "numeric" })
+    ? since.toLocaleDateString(getLang() === "ar" ? "ar-EG" : "en-US", { day: "numeric", month: "short", year: "numeric" })
     : "—";
   loadPlayerForm(p);
   loadH2H(p);
