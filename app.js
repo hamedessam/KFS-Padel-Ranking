@@ -572,9 +572,12 @@ function cabinetHtml(id, open = false) {
     return `<div class="rv-row cab-row"><span class="rv-ic ${won ? "gold" : "silver"}">${TROPHY_SVG}</span>
       <span class="rv-tx"><b>${h2hEsc(tName(r.tid) || t("cab_tournament"))}</b><small>${sub}</small></span>
       <span class="rv-rec" dir="ltr">${won ? r.score[0] : r.score[1]} – ${won ? r.score[1] : r.score[0]}<small>${t(won ? "cab_champion" : "cab_runner")}</small></span></div>`;
-  }).join("");
-  // Closed by default: one line (title + counts) so the profile stays short; tap to see every Final.
-  return `<button class="rv-hd cab-toggle${open ? " open" : ""}" type="button" aria-expanded="${open}"><span>${TROPHY_SVG} ${t("cab_title")}</span><small>${t("cab_summary").replace("{c}", nWin).replace("{r}", mine.length - nWin)}</small><i></i></button><div class="cab-list${open ? "" : " hidden"}">${rows}</div>`;
+  });
+  // The latest two Finals show; the rest sit behind "Show all" so the profile stays short.
+  const head = `<div class="rv-hd"><span>${TROPHY_SVG} ${t("cab_title")}</span><small>${t("cab_summary").replace("{c}", nWin).replace("{r}", mine.length - nWin)}</small></div>`;
+  if (rows.length <= 2) return head + rows.join("");
+  return `${head}${rows.slice(0, 2).join("")}<div class="cab-list${open ? "" : " hidden"}">${rows.slice(2).join("")}</div>
+    <button class="h2h-toggle cab-toggle${open ? " open" : ""}" type="button" aria-expanded="${open}"><span>${t(open ? "cab_show_less" : "cab_show_all").replace("{n}", rows.length)}</span><i></i></button>`;
 }
 function paintCabinet(pfx, p) {
   const box = $(`${pfx}-cabinet`);
@@ -600,6 +603,7 @@ function paintCabinet(pfx, p) {
   const box = $(`${pfx}-cabinet`), open = !tg.classList.contains("open");
   tg.classList.toggle("open", open);
   tg.setAttribute("aria-expanded", open);
+  tg.querySelector("span").textContent = t(open ? "cab_show_less" : "cab_show_all").replace("{n}", box.querySelectorAll(".cab-row").length);
   box.querySelector(".cab-list").classList.toggle("hidden", !open);
   box.dataset.open = open ? "1" : "0";
 }));

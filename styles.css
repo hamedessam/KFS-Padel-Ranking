@@ -1717,7 +1717,3 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 .hall-t-hd small { font-size: 12px; color: var(--text-soft); }
 .hall-score { margin-top: 10px; font-family: var(--font-mono); font-weight: 700; font-size: 14px; }
 .hall-ru { margin-top: 6px; font-size: 12px; color: var(--text-soft); }
-.cab-toggle { width: 100%; padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; align-items: center; gap: 8px; }
-.cab-toggle > small { margin-inline-start: auto; }
-.cab-toggle i { flex: none; width: 8px; height: 8px; border-inline-end: 2px solid var(--gold); border-bottom: 2px solid var(--gold); transform: rotate(45deg); transition: transform .2s; margin-bottom: 3px; }
-.cab-toggle.open i { transform: rotate(-135deg); margin-bottom: -3px; }
