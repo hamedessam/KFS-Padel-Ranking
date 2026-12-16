@@ -1566,10 +1566,19 @@ async function resolveRegisterActions(tournamentId, getTeams = fetchTeams) {
   if (!el) return;
 
   try {
+    // If the first try stalls (a hung connection, most often after the app was in the background), try again
+    // by itself with a fresh query — what the "Try again" button used to do — before showing that button.
     const [teams, tSnap] = await withTimeout(Promise.all([
       getTeams(tournamentId),
       getDoc(doc(db, "tournaments", tournamentId))
-    ]), 15000);
+    ]), 6000).catch(async (err) => {
+      if (!err || err.message !== "timeout") throw err;
+      await resetConnection();
+      return withTimeout(Promise.all([
+        fetchTeams(tournamentId),
+        getDoc(doc(db, "tournaments", tournamentId))
+      ]), 8000);
+    });
 
     const waitingList = tSnap.exists() ? (tSnap.data().waitingList || []) : [];
     const myWaitPos = waitingList.indexOf(currentPlayer.id);
