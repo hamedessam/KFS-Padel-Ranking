@@ -559,7 +559,14 @@ function paintChamp(pfx, p) {
 // ---------------- trophy cabinet (profile) ----------------
 // One row per Final the player reached (won or lost), newest first. Same cached Final matches as the titles — nothing extra is read.
 let cabNamesAt = 0;
-function cabinetHtml(id, open = false) {
+// Partner names: from the leaderboard when it is loaded, otherwise fetched one by one (a few docs, once) —
+// the own-profile cabinet is often opened before the leaderboard has been loaded.
+const cabNames = new Map(), cabNamesAsked = new Map(); // id -> when it was last asked
+const cabPartnerName = (id) => (id === currentPlayer.id ? t("h2h_you") : (playerOf(id)?.name || cabNames.get(id) || ""));
+const cabPartnerIds = (id) => ((h2hCache.finals && h2hCache.finals.history) || [])
+  .filter((r) => r.win.includes(id) || r.lose.includes(id))
+  .map((r) => (r.win.includes(id) ? r.win : r.lose).find((x) => x !== id)).filter(Boolean);
+function cabinetHtml(id, open = false, full = false) {
   const hist = (h2hCache.finals && h2hCache.finals.history) || [];
   const mine = hist.filter((r) => r.win.includes(id) || r.lose.includes(id));
   if (!mine.length) return "";
@@ -568,14 +575,14 @@ function cabinetHtml(id, open = false) {
   const rows = mine.map((r) => {
     const won = r.win.includes(id);
     const partner = (won ? r.win : r.lose).find((x) => x !== id);
-    const sub = [dateLabel(r.at), partner ? t("cab_with").replace("{name}", h2hEsc(playerNameOf(partner))) : ""].filter(Boolean).join(" · ");
+    const sub = [dateLabel(r.at), partner && cabPartnerName(partner) ? t("cab_with").replace("{name}", h2hEsc(cabPartnerName(partner))) : ""].filter(Boolean).join(" · ");
     return `<div class="rv-row cab-row"><span class="rv-ic ${won ? "gold" : "silver"}">${TROPHY_SVG}</span>
       <span class="rv-tx"><b>${h2hEsc(tName(r.tid) || t("cab_tournament"))}</b><small>${sub}</small></span>
       <span class="rv-rec" dir="ltr">${won ? r.score[0] : r.score[1]} – ${won ? r.score[1] : r.score[0]}<small>${t(won ? "cab_champion" : "cab_runner")}</small></span></div>`;
   });
-  // The latest two Finals show; the rest sit behind "Show all" so the profile stays short.
+  // Own profile (Trophies tab, full = true) lists everything; another player's profile shows the latest two and the rest behind "Show all".
   const head = `<div class="rv-hd"><span>${TROPHY_SVG} ${t("cab_title")}</span><small>${t("cab_summary").replace("{c}", nWin).replace("{r}", mine.length - nWin)}</small></div>`;
-  if (rows.length <= 2) return head + rows.join("");
+  if (full || rows.length <= 2) return head + rows.join("");
   return `${head}${rows.slice(0, 2).join("")}<div class="cab-list${open ? "" : " hidden"}">${rows.slice(2).join("")}</div>
     <button class="h2h-toggle cab-toggle${open ? " open" : ""}" type="button" aria-expanded="${open}"><span>${t(open ? "cab_show_less" : "cab_show_all").replace("{n}", rows.length)}</span><i></i></button>`;
 }
@@ -583,17 +590,27 @@ function paintCabinet(pfx, p) {
   const box = $(`${pfx}-cabinet`);
   if (!box) return;
   const keepOpen = box.dataset.pid === p.id && box.dataset.open === "1"; // a redraw of the same player keeps it as the user left it
-  const html = cabinetHtml(p.id, keepOpen);
+  const html = cabinetHtml(p.id, keepOpen, pfx === "pf");
   box.dataset.pid = p.id; box.dataset.open = keepOpen ? "1" : "0";
   box.innerHTML = html;
   box.classList.toggle("hidden", !html);
+  const emptyEl = $(`${pfx}-cabinet-empty`); // the Trophies tab says so when there is nothing yet (only once the Finals have loaded)
+  if (emptyEl) emptyEl.classList.toggle("hidden", !!html || !(h2hCache.finals && h2hCache.finals.history));
+  const again = () => { const cur = pfx === "pf" ? currentPlayer : viewedPlayer; if (cur && cur.id === p.id) paintCabinet(pfx, p); };
+  // an id is asked again only after a minute, so a failing connection can't turn into a request loop
+  const missing = [...new Set(cabPartnerIds(p.id))].filter((x) => !cabPartnerName(x) && Date.now() - (cabNamesAsked.get(x) || 0) > 60000);
+  if (missing.length) {
+    missing.forEach((x) => cabNamesAsked.set(x, Date.now()));
+    Promise.all(missing.map(async (x) => {
+      try { const d = await getDoc(doc(db, "players", x)); if (d.exists() && d.data().name) { cabNames.set(x, d.data().name); return true; } }
+      catch (err) { /* stays without the name; the next draw after a minute tries again */ }
+      return false;
+    })).then((got) => { if (got.some(Boolean)) again(); });
+  }
   // tournament names come from the Tournaments data; load it once if nothing else has
   if (html && !tournamentsCache && Date.now() - cabNamesAt > 60000) {
     cabNamesAt = Date.now();
-    ensureTournamentsData().then(() => {
-      const cur = pfx === "pf" ? currentPlayer : viewedPlayer;
-      if (cur && cur.id === p.id) paintCabinet(pfx, p);
-    }).catch(() => {});
+    ensureTournamentsData().then(again).catch(() => {});
   }
 }
 
@@ -1066,12 +1083,17 @@ document.querySelectorAll("#tab-tournaments .subtab-btn").forEach((btn) => {
   });
 });
 
-// ---------------- profile sub-tabs (Profile / History) ----------------
+// ---------------- profile sub-tabs (Profile / History / Trophies) ----------------
 document.querySelectorAll("#profile-main-subtab-bar .subtab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     document.querySelectorAll("#profile-main-subtab-bar .subtab-btn").forEach((b) => b.classList.toggle("active", b === btn));
     $("profile-subtab-main").classList.toggle("hidden", btn.dataset.profileSubtab !== "main");
     $("profile-subtab-history").classList.toggle("hidden", btn.dataset.profileSubtab !== "history");
+    $("profile-subtab-trophies").classList.toggle("hidden", btn.dataset.profileSubtab !== "trophies");
+    if (btn.dataset.profileSubtab === "trophies") {
+      paintCabinet("pf", currentPlayer);
+      primeChampions(() => paintCabinet("pf", currentPlayer));
+    }
     if (btn.dataset.profileSubtab === "history") {
       const activeInner = $("history-inner-subtab-bar").querySelector(".subtab-btn.active");
       if (!activeInner || activeInner.dataset.historySubtab === "points") loadPointsHistory();

@@ -299,6 +299,7 @@
         <div class="subtab-bar" id="profile-main-subtab-bar">
           <button class="subtab-btn active" data-profile-subtab="main" type="button" data-i18n="tab_profile">Profile</button>
           <button class="subtab-btn" data-profile-subtab="history" type="button" data-i18n="profile_subtab_history">History</button>
+          <button class="subtab-btn" data-profile-subtab="trophies" type="button" data-i18n="profile_subtab_trophies">Trophies</button>
         </div>
 
         <div id="profile-subtab-main">
@@ -357,8 +358,6 @@
 
         <div class="rv-card hidden" id="pf-rivals"></div>
 
-        <div class="rv-card cab-card hidden" id="pf-cabinet"></div>
-
         <div class="my-rank-strip" id="pf-member-since-strip">
           <span data-i18n="profile_member_since">Member since</span>
           <strong id="pf-member-since">—</strong>
@@ -407,6 +406,11 @@
               <strong id="ch-total">—</strong>
             </div>
           </div>
+        </div>
+
+        <div class="hidden" id="profile-subtab-trophies">
+          <div class="rv-card cab-card hidden" id="pf-cabinet"></div>
+          <div class="tourney-empty hidden" id="pf-cabinet-empty" data-i18n="cab_empty">No trophies yet.</div>
         </div>
       </div>
 
