@@ -559,7 +559,7 @@ function paintChamp(pfx, p) {
 // ---------------- trophy cabinet (profile) ----------------
 // One row per Final the player reached (won or lost), newest first. Same cached Final matches as the titles — nothing extra is read.
 let cabNamesAt = 0;
-function cabinetHtml(id) {
+function cabinetHtml(id, open = false) {
   const hist = (h2hCache.finals && h2hCache.finals.history) || [];
   const mine = hist.filter((r) => r.win.includes(id) || r.lose.includes(id));
   if (!mine.length) return "";
@@ -573,12 +573,15 @@ function cabinetHtml(id) {
       <span class="rv-tx"><b>${h2hEsc(tName(r.tid) || t("cab_tournament"))}</b><small>${sub}</small></span>
       <span class="rv-rec" dir="ltr">${won ? r.score[0] : r.score[1]} – ${won ? r.score[1] : r.score[0]}<small>${t(won ? "cab_champion" : "cab_runner")}</small></span></div>`;
   }).join("");
-  return `<div class="rv-hd"><span>${TROPHY_SVG} ${t("cab_title")}</span><small>${t("cab_summary").replace("{c}", nWin).replace("{r}", mine.length - nWin)}</small></div>${rows}`;
+  // Closed by default: one line (title + counts) so the profile stays short; tap to see every Final.
+  return `<button class="rv-hd cab-toggle${open ? " open" : ""}" type="button" aria-expanded="${open}"><span>${TROPHY_SVG} ${t("cab_title")}</span><small>${t("cab_summary").replace("{c}", nWin).replace("{r}", mine.length - nWin)}</small><i></i></button><div class="cab-list${open ? "" : " hidden"}">${rows}</div>`;
 }
 function paintCabinet(pfx, p) {
   const box = $(`${pfx}-cabinet`);
   if (!box) return;
-  const html = cabinetHtml(p.id);
+  const keepOpen = box.dataset.pid === p.id && box.dataset.open === "1"; // a redraw of the same player keeps it as the user left it
+  const html = cabinetHtml(p.id, keepOpen);
+  box.dataset.pid = p.id; box.dataset.open = keepOpen ? "1" : "0";
   box.innerHTML = html;
   box.classList.toggle("hidden", !html);
   // tournament names come from the Tournaments data; load it once if nothing else has
@@ -590,6 +593,16 @@ function paintCabinet(pfx, p) {
     }).catch(() => {});
   }
 }
+
+["pf", "pv"].forEach((pfx) => $(`${pfx}-cabinet`).addEventListener("click", (e) => {
+  const tg = e.target.closest(".cab-toggle");
+  if (!tg) return;
+  const box = $(`${pfx}-cabinet`), open = !tg.classList.contains("open");
+  tg.classList.toggle("open", open);
+  tg.setAttribute("aria-expanded", open);
+  box.querySelector(".cab-list").classList.toggle("hidden", !open);
+  box.dataset.open = open ? "1" : "0";
+}));
 
 // ---------------- Hall of Fame page (opened from the Leaderboard tab) ----------------
 function hallHtml() {
@@ -713,8 +726,6 @@ function h2hHtml(p, mine, titles) {
   const myWins = against.filter((m) => m.won).length;
   const theirWins = against.length - myWins;
   const firstName = (p.name || "—").split(" ")[0];
-  const canPredict = isRanked(me) && isRanked(p);
-  const chance = canPredict ? Math.round(winChance(me.ratingPoints, p.ratingPoints) * 100) : null;
   const tt = (id) => titles.get(id) || { champ: 0, runner: 0 };
   const tile = (label, id) => `<div class="h2h-tile"><b>${TROPHY_SVG}${tt(id).champ}</b><span>${h2hEsc(label)}</span><small>${t("h2h_runner").replace("{n}", tt(id).runner)}</small></div>`;
   const rec = against.length
@@ -734,9 +745,6 @@ function h2hHtml(p, mine, titles) {
       <div class="h2h-rec"><div class="h2h-score">${rec}</div><small>${sub}</small></div>
       <div class="h2h-pl"><div class="avatar h2h-av">${avatarHtml(p)}</div><div class="n">${h2hEsc(firstName)}</div><div class="r">${isRanked(p) ? Math.round(p.ratingPoints) : "—"}</div></div>
     </div>
-    ${chance === null ? "" : `<div class="h2h-bar"><i style="flex:${Math.max(chance, 3)}"></i><i class="o" style="flex:${Math.max(100 - chance, 3)}"></i></div>
-    <div class="h2h-pct"><span>${chance}%</span><span>${100 - chance}%</span></div>
-    <div class="h2h-cap">${t("h2h_expect")}</div>`}
     <div class="h2h-tiles">${tile(t("h2h_you"), me.id)}${tile(firstName, p.id)}</div>
     ${together.length ? `<div class="h2h-together">${t("h2h_together").replace("{n}", together.length).replace("{w}", togetherWins)}</div>` : ""}
     ${against.length ? `<button class="h2h-toggle" type="button"><span>${t("h2h_details").replace("{n}", against.length)}</span><i></i></button>
