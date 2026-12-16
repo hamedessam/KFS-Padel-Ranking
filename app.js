@@ -2727,6 +2727,13 @@ $("market-faq-link").addEventListener("click", () => {
 });
 
 // ---------------- login ----------------
+// Saving authUid is what completes a first sign-in; retry it so one dropped request doesn't leave it half done.
+async function saveAuthUid(playerId, uid) {
+  for (let i = 0; ; i++) {
+    try { await updateDoc(doc(db, "players", playerId), { authUid: uid }); return; }
+    catch (err) { if (i >= 2) throw err; await new Promise((r) => setTimeout(r, 600)); }
+  }
+}
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const errEl = $("login-error");
@@ -2770,8 +2777,17 @@ $("login-form").addEventListener("submit", async (e) => {
         showMsg(errEl, t("login_err_wrong_pass"));
         return;
       }
-      const cred = await createUserWithEmailAndPassword(auth, fakeEmail, pass);
-      await updateDoc(doc(db, "players", player.id), { authUid: cred.user.uid });
+      let cred;
+      try {
+        cred = await createUserWithEmailAndPassword(auth, fakeEmail, pass);
+      } catch (createErr) {
+        // An earlier first sign-in already created this Auth account but never finished saving authUid (the
+        // connection dropped in between), so every later try failed here until the admin reset the password.
+        // They have just proved they know the password, so sign in to that account and finish the job.
+        if (!createErr || createErr.code !== "auth/email-already-in-use") throw createErr;
+        cred = await signInWithEmailAndPassword(auth, fakeEmail, pass);
+      }
+      await saveAuthUid(player.id, cred.user.uid);
       player.authUid = cred.user.uid;
     }
 
