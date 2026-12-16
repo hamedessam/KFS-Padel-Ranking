@@ -296,10 +296,19 @@
       <!-- ---- tab: profile ---- -->
       <div class="panel hidden" id="tab-profile">
 
-        <div class="subtab-bar" id="profile-main-subtab-bar">
-          <button class="subtab-btn active" data-profile-subtab="main" type="button" data-i18n="tab_profile">Profile</button>
-          <button class="subtab-btn" data-profile-subtab="history" type="button" data-i18n="profile_subtab_history">History</button>
-          <button class="subtab-btn" data-profile-subtab="trophies" type="button" data-i18n="profile_subtab_trophies">Trophies</button>
+        <div class="subtab-bar seg" id="profile-main-subtab-bar">
+          <button class="subtab-btn active" data-profile-subtab="main" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg>
+            <span data-i18n="tab_profile">Profile</span>
+          </button>
+          <button class="subtab-btn" data-profile-subtab="history" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+            <span data-i18n="profile_subtab_history">History</span>
+          </button>
+          <button class="subtab-btn gold" data-profile-subtab="trophies" type="button">
+            <span class="seg-ic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"></path><path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3M12 14v4M8 20h8"></path></svg><b class="seg-badge hidden" id="pf-trophy-badge"></b></span>
+            <span data-i18n="profile_subtab_trophies">Trophies</span>
+          </button>
         </div>
 
         <div id="profile-subtab-main">

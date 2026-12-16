@@ -594,6 +594,10 @@ function paintCabinet(pfx, p) {
   box.dataset.pid = p.id; box.dataset.open = keepOpen ? "1" : "0";
   box.innerHTML = html;
   box.classList.toggle("hidden", !html);
+  if (pfx === "pf") { // count of titles on the Trophies sub-tab button
+    const badge = $("pf-trophy-badge"), n = titlesOf(p.id);
+    if (badge) { badge.textContent = n; badge.classList.toggle("hidden", !n); }
+  }
   const emptyEl = $(`${pfx}-cabinet-empty`); // the Trophies tab says so when there is nothing yet (only once the Finals have loaded)
   if (emptyEl) emptyEl.classList.toggle("hidden", !!html || !(h2hCache.finals && h2hCache.finals.history));
   const again = () => { const cur = pfx === "pf" ? currentPlayer : viewedPlayer; if (cur && cur.id === p.id) paintCabinet(pfx, p); };

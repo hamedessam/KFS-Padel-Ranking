@@ -1717,3 +1717,12 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 .hall-t-hd small { font-size: 12px; color: var(--text-soft); }
 .hall-score { margin-top: 10px; font-family: var(--font-mono); font-weight: 700; font-size: 14px; }
 .hall-ru { margin-top: 6px; font-size: 12px; color: var(--text-soft); }
+
+/* ---------- profile sub-tabs: icon segmented bar (Profile / History / Trophies) ---------- */
+.subtab-bar.seg { gap: 6px; padding: 5px; background: var(--panel); border: 0; border-radius: 14px; }
+.seg .subtab-btn { flex: 1; flex-direction: column; justify-content: center; gap: 3px; margin-bottom: 0; padding: 8px 0; border: 0; border-radius: 10px; font-size: 12px; }
+.seg .subtab-btn.gold { color: var(--gold); }
+.seg .subtab-btn.active { background: var(--ball); color: #000; }
+.seg-ic { position: relative; display: inline-flex; }
+.seg-badge { position: absolute; top: -7px; inset-inline-end: -12px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--gold); color: #000; font-family: var(--font-mono); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.seg .subtab-btn.active .seg-badge { background: #000; color: var(--ball); }
