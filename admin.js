@@ -3272,12 +3272,13 @@ const orderRefundAmount = (o) => Number(o.totalCoins ?? (o.priceCoins ?? 0) * (o
 // Deleting an order = cancel it and give the coins back, in ONE transaction: the player's balance, a "refund" line in
 // their coin history and the order itself change together or not at all. The order document is kept (marked
 // cancelled) so there is a record, and so a second tap can never refund twice.
-async function deleteStoreOrder(o) {
+async function deleteStoreOrder(o, returned = false) {
   const who = o.playerName || "the player";
   const what = `${o.itemName || "item"}${(o.quantity ?? 1) > 1 ? " ×" + o.quantity : ""}`;
   const shown = orderRefundAmount(o);
-  if (!confirm(`Delete this order?\n\n${who} — ${what}\n${shown} coins will be refunded to ${who} and show in their coin history.`)) return false;
-  if (!confirm(`Last check: refund ${shown} coins to ${who} and delete the order for "${what}"?\n\nThis can't be undone.`)) return false;
+  const verb = returned ? "Mark as returned" : "Delete this order";
+  if (!confirm(`${verb}?\n\n${who} — ${what}\n${shown} coins will be refunded to ${who} and show in their coin history.`)) return false;
+  if (!confirm(`Last check: refund ${shown} coins to ${who} and ${returned ? "mark the item as returned" : "delete the order"} for "${what}"?\n\nThis can't be undone.`)) return false;
   let result = null;
   await runTransaction(db, async (tx) => {
     const oRef = doc(db, "storeOrders", o.id);
@@ -3296,10 +3297,10 @@ async function deleteStoreOrder(o) {
       playerId: od.playerId, amount, type: "refund", itemId: od.itemId || "", itemName: od.itemName || "",
       quantity: od.quantity ?? 1, note: od.itemName || "", orderId: o.id, balanceAfter: nb, createdAt: serverTimestamp()
     });
-    tx.update(oRef, { cancelled: true, cancelledAt: serverTimestamp(), refundedCoins: amount });
+    tx.update(oRef, { cancelled: true, cancelledAt: serverTimestamp(), refundedCoins: amount, ...(returned ? { returned: true } : {}) });
     result = { amount, nb };
   });
-  alert(`Order deleted. ${result.amount} coins refunded to ${who} (balance now ${result.nb}).`);
+  alert(`${returned ? "Item marked as returned" : "Order deleted"}. ${result.amount} coins refunded to ${who} (balance now ${result.nb}).`);
   return true;
 }
 
@@ -3347,7 +3348,7 @@ async function initStoreOrdersTab() {
         <td>${date}</td>
         <td>—</td>
         <td>—</td>
-        <td style="font-size:12px;">Deleted · ${o.refundedCoins ?? orderRefundAmount(o)} coins refunded</td>
+        <td style="font-size:12px;">${o.returned ? "Returned" : "Deleted"} · ${o.refundedCoins ?? orderRefundAmount(o)} coins refunded</td>
       `;
         tbody.appendChild(tr);
         return;
@@ -3363,7 +3364,7 @@ async function initStoreOrdersTab() {
         <td>${date}</td>
         <td><input type="checkbox" data-toggle-fulfilled="${o.id}" ${o.fulfilled ? "checked" : ""} style="width:auto;"></td>
         <td><select data-fulfilled-by="${o.id}" data-prev="${escapeHtml(by)}" style="width:auto; padding:6px 8px; font-size:12.5px;"><option value="">—</option>${byOptions}</select></td>
-        <td><button class="btn btn-danger btn-sm" data-delete-order="${o.id}" type="button">Delete</button></td>
+        <td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm" data-return-order="${o.id}" type="button">Returned</button> <button class="btn btn-danger btn-sm" data-delete-order="${o.id}" type="button">Delete</button></td>
       `;
       tbody.appendChild(tr);
     });
@@ -3402,17 +3403,18 @@ async function initStoreOrdersTab() {
       });
     });
 
-    tbody.querySelectorAll("[data-delete-order]").forEach((btn) => {
+    tbody.querySelectorAll("[data-delete-order],[data-return-order]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        const o = orders.find((x) => x.id === btn.dataset.deleteOrder);
+        const returned = btn.hasAttribute("data-return-order");
+        const o = orders.find((x) => x.id === (btn.dataset.deleteOrder || btn.dataset.returnOrder));
         if (!o) return;
         btn.disabled = true;
         try {
-          if (await deleteStoreOrder(o)) { initStoreOrdersTab(); return; }
+          if (await deleteStoreOrder(o, returned)) { initStoreOrdersTab(); return; }
         } catch (err) {
           console.error(err);
           const m = { ALREADY: "This order was already deleted.", ORDER_GONE: "This order no longer exists.", PLAYER_GONE: "This player no longer exists, so the coins can't be refunded. Nothing was changed.", NO_PLAYER: "This order has no player on it, so the coins can't be refunded. Nothing was changed." }[err.message];
-          alert(m || "Couldn't delete the order. Nothing was changed. Try again.");
+          alert(m || "Couldn't refund the order. Nothing was changed. Try again.");
           if (err.message === "ALREADY" || err.message === "ORDER_GONE") { initStoreOrdersTab(); return; }
         }
         btn.disabled = false;
