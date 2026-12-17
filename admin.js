@@ -2299,6 +2299,7 @@ function coinManualLabel(x) {
   const reason = x.note ? `: ${x.note}` : "";
   if (x.type === "transfer") return (x.amount < 0 ? `Transfer to ${x.counterpartyName || "—"}` : `Transfer from ${x.counterpartyName || "—"}`) + reason;
   if (x.type === "manual") return (x.amount < 0 ? "Deducted by admin" : "Added by admin") + reason;
+  if (x.type === "refund") return `Refund: ${x.itemName || x.note || "order"}${(x.quantity ?? 1) > 1 ? " ×" + x.quantity : ""}`;
   return null;
 }
 
@@ -2408,7 +2409,7 @@ $("coin-manual-form").addEventListener("submit", async (e) => {
 // ---------------- 6. Coins report ----------------
 let coinReport = null; // last generated report (used by the CSV export)
 
-const COIN_TYPE_LABELS = { participation: "Participation", advancement: "Advancement", placement: "Placement", purchase: "Purchase", manual: "Manual", transfer: "Transfer" };
+const COIN_TYPE_LABELS = { participation: "Participation", advancement: "Advancement", placement: "Placement", purchase: "Purchase", refund: "Refund", manual: "Manual", transfer: "Transfer" };
 
 function coinReportDetail(x, tournamentName) {
   const inTournament = tournamentName ? ` — ${tournamentName}` : "";
@@ -2465,13 +2466,14 @@ async function generateCoinReport() {
       }
       const s = perPlayer.get(r.playerId);
       if (r.rawType === "transfer") s.transfers += r.amount;
+      else if (r.rawType === "refund") s.spent -= r.amount; // a refund undoes a purchase; it isn't new coins
       else if (r.amount >= 0) s.added += r.amount;
       else s.spent += -r.amount;
     });
     const summary = [...perPlayer.values()].sort((a, b) => a.name.localeCompare(b.name));
 
-    const totalAdded = rows.reduce((sum, r) => sum + (r.rawType !== "transfer" && r.amount > 0 ? r.amount : 0), 0);
-    const totalSpent = rows.reduce((sum, r) => sum + (r.rawType === "purchase" && r.amount < 0 ? -r.amount : 0), 0);
+    const totalAdded = rows.reduce((sum, r) => sum + (r.rawType !== "transfer" && r.rawType !== "refund" && r.amount > 0 ? r.amount : 0), 0);
+    const totalSpent = rows.reduce((sum, r) => sum + (r.rawType === "purchase" && r.amount < 0 ? -r.amount : r.rawType === "refund" ? -r.amount : 0), 0);
     const totalDeducted = rows.reduce((sum, r) => sum + (r.rawType !== "transfer" && r.rawType !== "purchase" && r.amount < 0 ? -r.amount : 0), 0);
     const totalMoved = rows.reduce((sum, r) => sum + (r.rawType === "transfer" && r.amount > 0 ? r.amount : 0), 0);
     const net = totalAdded - totalSpent - totalDeducted;
@@ -3263,6 +3265,44 @@ async function loadMarketItems() {
   }
 }
 
+// Who handed the item over (picked per order in the Orders table).
+const ORDER_FULFILLERS = ["Hamed", "Zizo", "Zizo Shop"];
+const orderRefundAmount = (o) => Number(o.totalCoins ?? (o.priceCoins ?? 0) * (o.quantity ?? 1)) || 0;
+
+// Deleting an order = cancel it and give the coins back, in ONE transaction: the player's balance, a "refund" line in
+// their coin history and the order itself change together or not at all. The order document is kept (marked
+// cancelled) so there is a record, and so a second tap can never refund twice.
+async function deleteStoreOrder(o) {
+  const who = o.playerName || "the player";
+  const what = `${o.itemName || "item"}${(o.quantity ?? 1) > 1 ? " ×" + o.quantity : ""}`;
+  const shown = orderRefundAmount(o);
+  if (!confirm(`Delete this order?\n\n${who} — ${what}\n${shown} coins will be refunded to ${who} and show in their coin history.`)) return false;
+  if (!confirm(`Last check: refund ${shown} coins to ${who} and delete the order for "${what}"?\n\nThis can't be undone.`)) return false;
+  let result = null;
+  await runTransaction(db, async (tx) => {
+    const oRef = doc(db, "storeOrders", o.id);
+    const oSnap = await tx.get(oRef);
+    if (!oSnap.exists()) throw new Error("ORDER_GONE");
+    const od = oSnap.data();
+    if (od.cancelled) throw new Error("ALREADY");
+    if (!od.playerId) throw new Error("NO_PLAYER");
+    const pRef = doc(db, "players", od.playerId);
+    const pSnap = await tx.get(pRef);
+    if (!pSnap.exists()) throw new Error("PLAYER_GONE");
+    const amount = orderRefundAmount(od);
+    const nb = (pSnap.data().coinsBalance ?? 0) + amount;
+    tx.update(pRef, { coinsBalance: nb });
+    tx.set(doc(collection(db, "coinTransactions")), {
+      playerId: od.playerId, amount, type: "refund", itemId: od.itemId || "", itemName: od.itemName || "",
+      quantity: od.quantity ?? 1, note: od.itemName || "", orderId: o.id, balanceAfter: nb, createdAt: serverTimestamp()
+    });
+    tx.update(oRef, { cancelled: true, cancelledAt: serverTimestamp(), refundedCoins: amount });
+    result = { amount, nb };
+  });
+  alert(`Order deleted. ${result.amount} coins refunded to ${who} (balance now ${result.nb}).`);
+  return true;
+}
+
 async function initStoreOrdersTab() {
   const loadingEl = $("so-loading");
   const tableEl = $("so-table");
@@ -3297,6 +3337,24 @@ async function initStoreOrdersTab() {
         ? o.createdAt.toDate().toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
         : "—";
       const tr = document.createElement("tr");
+      if (o.cancelled) {
+        tr.style.opacity = "0.55";
+        tr.innerHTML = `
+        <td>${escapeHtml(o.playerName || "—")}</td>
+        <td><s>${escapeHtml(o.itemName || "—")}</s></td>
+        <td>${o.quantity ?? 1}</td>
+        <td>${o.totalCoins ?? o.priceCoins ?? 0}</td>
+        <td>${date}</td>
+        <td>—</td>
+        <td>—</td>
+        <td style="font-size:12px;">Deleted · ${o.refundedCoins ?? orderRefundAmount(o)} coins refunded</td>
+      `;
+        tbody.appendChild(tr);
+        return;
+      }
+      const by = o.fulfilledBy || "";
+      const byOptions = (ORDER_FULFILLERS.includes(by) || !by ? ORDER_FULFILLERS : [...ORDER_FULFILLERS, by])
+        .map((n) => `<option value="${escapeHtml(n)}" ${n === by ? "selected" : ""}>${escapeHtml(n)}</option>`).join("");
       tr.innerHTML = `
         <td>${escapeHtml(o.playerName || "—")}</td>
         <td>${escapeHtml(o.itemName || "—")}</td>
@@ -3304,6 +3362,8 @@ async function initStoreOrdersTab() {
         <td>${o.totalCoins ?? o.priceCoins ?? 0}</td>
         <td>${date}</td>
         <td><input type="checkbox" data-toggle-fulfilled="${o.id}" ${o.fulfilled ? "checked" : ""} style="width:auto;"></td>
+        <td><select data-fulfilled-by="${o.id}" data-prev="${escapeHtml(by)}" style="width:auto; padding:6px 8px; font-size:12.5px;"><option value="">—</option>${byOptions}</select></td>
+        <td><button class="btn btn-danger btn-sm" data-delete-order="${o.id}" type="button">Delete</button></td>
       `;
       tbody.appendChild(tr);
     });
@@ -3320,6 +3380,42 @@ async function initStoreOrdersTab() {
         } finally {
           cb.disabled = false;
         }
+      });
+    });
+
+    // Picking who fulfilled it also marks the order fulfilled; picking "—" only clears the name.
+    tbody.querySelectorAll("[data-fulfilled-by]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        sel.disabled = true;
+        try {
+          const upd = { fulfilledBy: sel.value };
+          if (sel.value) upd.fulfilled = true;
+          await updateDoc(doc(db, "storeOrders", sel.dataset.fulfilledBy), upd);
+          sel.dataset.prev = sel.value;
+          if (sel.value) { const cb = sel.closest("tr").querySelector("[data-toggle-fulfilled]"); if (cb) cb.checked = true; }
+        } catch (err) {
+          console.error(err);
+          sel.value = sel.dataset.prev;
+        } finally {
+          sel.disabled = false;
+        }
+      });
+    });
+
+    tbody.querySelectorAll("[data-delete-order]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const o = orders.find((x) => x.id === btn.dataset.deleteOrder);
+        if (!o) return;
+        btn.disabled = true;
+        try {
+          if (await deleteStoreOrder(o)) { initStoreOrdersTab(); return; }
+        } catch (err) {
+          console.error(err);
+          const m = { ALREADY: "This order was already deleted.", ORDER_GONE: "This order no longer exists.", PLAYER_GONE: "This player no longer exists, so the coins can't be refunded. Nothing was changed.", NO_PLAYER: "This order has no player on it, so the coins can't be refunded. Nothing was changed." }[err.message];
+          alert(m || "Couldn't delete the order. Nothing was changed. Try again.");
+          if (err.message === "ALREADY" || err.message === "ORDER_GONE") { initStoreOrdersTab(); return; }
+        }
+        btn.disabled = false;
       });
     });
   } catch (err) {

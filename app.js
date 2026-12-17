@@ -2575,6 +2575,11 @@ function coinTxLabel(tx) {
     const label = tx.itemName || tx.note || "—";
     return qty > 1 ? `${t("coin_type_purchase").replace("{item}", label)} ×${qty}` : t("coin_type_purchase").replace("{item}", label);
   }
+  if (tx.type === "refund") {
+    const qty = tx.quantity ?? 1;
+    const label = t("coin_type_refund").replace("{item}", tx.itemName || tx.note || "—");
+    return qty > 1 ? `${label} ×${qty}` : label;
+  }
   if (tx.type === "manual") {
     const base = tx.amount < 0 ? t("coin_type_manual_deduct") : t("coin_type_manual");
     return tx.note ? `${base}: ${tx.note}` : base;
