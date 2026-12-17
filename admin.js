@@ -283,6 +283,87 @@ document.querySelector('[data-admin-tab="stats"]').addEventListener("click", () 
   if (!$("st-body").innerHTML) loadStats();
 });
 
+// ---------------- Player View tab (read-only look at one player) ----------------
+// Reads happen only when "Show" is pressed: one players list (cached), plus that player's history / coins / orders.
+let pvwPlayers = null;
+async function pvwLoadPlayers() {
+  if (pvwPlayers) return;
+  const snap = await getDocs(collection(db, "players"));
+  pvwPlayers = snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  $("pvw-player-list").innerHTML = pvwPlayers.map((p) => `<option value="${escapeHtml(`${p.name || "—"} (${p.playerCode || "—"})`)}"></option>`).join("");
+}
+const pvwDate = (ts) => (ts && ts.toDate ? fmtReportDate(ts.toDate()) : "—");
+const pvwSecs = (ts) => (ts && ts.toDate ? ts.toDate().getTime() : 0);
+
+async function pvwBuild(playerId) {
+  const [pSnap, hSnap, cSnap, oSnap] = await Promise.all([
+    getDoc(doc(db, "players", playerId)),
+    getDocs(query(collection(db, "ratingHistory"), where("playerId", "==", playerId))),
+    getDocs(query(collection(db, "coinTransactions"), where("playerId", "==", playerId))),
+    getDocs(query(collection(db, "storeOrders"), where("playerId", "==", playerId)))
+  ]);
+  if (!pSnap.exists()) throw new Error("PLAYER_GONE");
+  const p = { id: pSnap.id, ...pSnap.data() };
+  const ranked = isRanked(p);
+  const pos = ranked ? 1 + pvwPlayers.filter((o) => o.id !== p.id && isRanked(o) && o.ratingPoints > p.ratingPoints).length : null;
+  const rankedCount = pvwPlayers.filter(isRanked).length;
+  const newest = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => pvwSecs(b.createdAt) - pvwSecs(a.createdAt));
+  const hist = newest(hSnap), coins = newest(cSnap), orders = newest(oSnap);
+  const stat = (label, value) => `<div style="flex:1; min-width:110px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 12px;"><div style="font-size:11px; color:var(--text-soft);">${label}</div><div style="font-size:17px; font-weight:800; margin-top:2px;">${value}</div></div>`;
+  const table = (heads, rows, empty) => rows.length
+    ? `<table class="players"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+    : `<div class="hint">${empty}</div>`;
+  const signed = (n) => `<span style="color:${n >= 0 ? "var(--ball)" : "var(--danger)"}; font-weight:700;">${n > 0 ? "+" : ""}${Math.round(n * 10) / 10}</span>`;
+  const since = p.createdAt && p.createdAt.toDate ? p.createdAt.toDate().toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" }) : "—";
+  const spent = coins.reduce((s, x) => s + (x.type === "purchase" ? -x.amount : x.type === "refund" ? -x.amount : 0), 0);
+  return `
+    <div style="display:flex; gap:12px; align-items:center; margin-bottom:12px;">
+      ${p.avatarUrl ? `<img src="${escapeHtml(p.avatarUrl)}" alt="" style="width:56px;height:56px;border-radius:50%;object-fit:cover;">` : ""}
+      <div>
+        <div style="font-size:18px; font-weight:800;">${escapeHtml(p.name || "—")} <span style="font-size:12px; color:var(--text-soft); font-weight:600;">${escapeHtml(p.playerCode || "—")}</span></div>
+        <div style="font-size:12px; color:var(--text-soft);">Member since ${since} · Side: ${sideLabel(p.playingSide)} · ${p.authUid ? "Has logged in" : "Never logged in"}</div>
+      </div>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px;">
+      ${stat("Rank", ranked ? tierLabel(tierFromPoints(p.ratingPoints)) : "Unranked")}
+      ${stat("Points", ranked ? Math.round(p.ratingPoints) : "—")}
+      ${stat("Position", ranked ? `#${pos} of ${rankedCount}` : "—")}
+      ${stat("Coins", p.coinsBalance ?? 0)}
+      ${stat("Matches", `${p.matchesPlayed ?? 0} <span style="font-size:12px; font-weight:600; color:var(--text-soft);">(${p.wins ?? 0}W · ${p.losses ?? 0}L)</span>`)}
+    </div>
+    <h2 style="font-size:14px; margin:14px 0 6px;">Recent matches (last 10)</h2>
+    ${table(["Date", "Result", "Points", "Rating after"], hist.slice(0, 10).map((h) => [pvwDate(h.createdAt), h.actualResult >= 0.5 ? "Win" : "Loss", signed(h.pointsChange ?? 0), Math.round(h.ratingAfter ?? 0)]), "No rated matches yet.")}
+    <h2 style="font-size:14px; margin:14px 0 6px;">Coin history (last 15) · spent in the Market: ${spent}</h2>
+    ${table(["Date", "What", "Coins", "Balance after"], coins.slice(0, 15).map((x) => [pvwDate(x.createdAt), escapeHtml(coinReportDetail(x, "")), signed(x.amount ?? 0), x.balanceAfter ?? "—"]), "No coin activity yet.")}
+    <h2 style="font-size:14px; margin:14px 0 6px;">Market orders (last 10)</h2>
+    ${table(["Date", "Item", "Qty", "Coins", "Status"], orders.slice(0, 10).map((o) => [pvwDate(o.createdAt), escapeHtml(o.itemName || "—"), o.quantity ?? 1, o.totalCoins ?? o.priceCoins ?? 0, o.cancelled ? (o.returned ? "Returned · refunded" : "Deleted · refunded") : (o.fulfilled ? `Fulfilled${o.fulfilledBy ? " by " + escapeHtml(o.fulfilledBy) : ""}` : "Not fulfilled yet")]), "No orders yet.")}
+  `;
+}
+
+async function pvwShow() {
+  const errEl = $("pvw-error"), btn = $("pvw-btn"), body = $("pvw-body");
+  hideMsg(errEl);
+  btn.disabled = true;
+  try {
+    await pvwLoadPlayers();
+    const typed = $("pvw-player").value.trim().toLowerCase();
+    const p = pvwPlayers.find((x) => `${x.name || "—"} (${x.playerCode || "—"})`.toLowerCase() === typed)
+      || pvwPlayers.find((x) => (x.playerCode || "").toLowerCase() === typed);
+    if (!p) { showMsg(errEl, "Pick a player from the list."); return; }
+    body.innerHTML = `<span class="spinner"></span> Loading...`;
+    body.innerHTML = await pvwBuild(p.id);
+  } catch (err) {
+    console.error(err);
+    body.innerHTML = "";
+    showMsg(errEl, err.message === "PLAYER_GONE" ? "This player no longer exists." : "Couldn't load this player. Try again.");
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("pvw-btn").addEventListener("click", pvwShow);
+$("pvw-player").addEventListener("focus", () => { pvwLoadPlayers().catch((e) => console.error(e)); });
+$("pvw-player").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); pvwShow(); } });
+
 // ---------------- Designs tab (monthly pictures, made by designs.js) ----------------
 // Reads one month of matches / rating history only when "Load month" is pressed (a few hundred reads).
 const ds = { result: null, ym: "" };
@@ -3266,7 +3347,7 @@ async function loadMarketItems() {
 }
 
 // Who handed the item over (picked per order in the Orders table).
-const ORDER_FULFILLERS = ["Hamed", "Zizo", "Zizo Shop"];
+const ORDER_FULFILLERS = ["Hamed", "Zizo Shop"];
 const orderRefundAmount = (o) => Number(o.totalCoins ?? (o.priceCoins ?? 0) * (o.quantity ?? 1)) || 0;
 
 // Deleting an order = cancel it and give the coins back, in ONE transaction: the player's balance, a "refund" line in
@@ -3304,7 +3385,90 @@ async function deleteStoreOrder(o, returned = false) {
   return true;
 }
 
+// ---- Create an order on a player's behalf (same effect as the player buying it in the app) ----
+let coPlayers = null; // [{id, name, playerCode, coinsBalance}] loaded once, on first use
+let coItems = null;   // [{id, name, priceCoins, outOfStock}]
+async function loadCreateOrderLists() {
+  if (coPlayers && coItems) return;
+  const [pSnap, iSnap] = await Promise.all([getDocs(collection(db, "players")), getDocs(collection(db, "marketItems"))]);
+  coPlayers = pSnap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  coItems = iSnap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  $("co-player-list").innerHTML = coPlayers.map((p) => `<option value="${escapeHtml(`${p.name || "—"} (${p.playerCode || "—"})`)}"></option>`).join("");
+  $("co-item").innerHTML = `<option value="">Select an item…</option>` + coItems.map((i) =>
+    `<option value="${escapeHtml(i.id)}">${escapeHtml(i.name || "—")} — ${i.priceCoins ?? 0} coins${i.outOfStock ? " (out of stock)" : ""}</option>`).join("");
+}
+
+async function createOrderForPlayer(playerId, itemId, qty) {
+  let out = null;
+  await runTransaction(db, async (tx) => {
+    const pRef = doc(db, "players", playerId);
+    const iRef = doc(db, "marketItems", itemId);
+    const [pSnap, iSnap] = await Promise.all([tx.get(pRef), tx.get(iRef)]);
+    if (!pSnap.exists()) throw new Error("PLAYER_GONE");
+    if (!iSnap.exists()) throw new Error("ITEM_GONE");
+    const p = pSnap.data(), it = iSnap.data();
+    if (it.outOfStock) throw new Error("OUT_OF_STOCK");
+    const balance = p.coinsBalance ?? 0;
+    const unit = it.priceCoins ?? 0;
+    const total = unit * qty;
+    if (balance < total) { const e = new Error("INSUFFICIENT"); e.balance = balance; e.total = total; throw e; }
+    const nb = balance - total;
+    tx.update(pRef, { coinsBalance: nb });
+    tx.set(doc(collection(db, "coinTransactions")), {
+      playerId, amount: -total, type: "purchase", itemId, itemName: it.name || "", quantity: qty,
+      note: it.name || "", balanceAfter: nb, createdAt: serverTimestamp()
+    });
+    tx.set(doc(collection(db, "storeOrders")), {
+      playerId, playerName: p.name || "—", itemId, itemName: it.name || "", quantity: qty,
+      priceCoins: unit, totalCoins: total, fulfilled: false, createdByAdmin: true, createdAt: serverTimestamp()
+    });
+    out = { name: p.name || "—", item: it.name || "", total, nb };
+  });
+  return out;
+}
+
+function initCreateOrderForm() {
+  const btn = $("co-btn");
+  if (!btn || btn.dataset.ready) return;
+  btn.dataset.ready = "1";
+  const errEl = $("co-error"), okEl = $("co-success");
+  const warm = () => loadCreateOrderLists().catch((e) => console.error(e));
+  $("co-player").addEventListener("focus", warm);
+  $("co-item").addEventListener("focus", warm);
+  warm();
+  btn.addEventListener("click", async () => {
+    hideMsg(errEl); hideMsg(okEl);
+    btn.disabled = true;
+    try {
+      await loadCreateOrderLists();
+      const typed = $("co-player").value.trim().toLowerCase();
+      const player = coPlayers.find((p) => `${p.name || "—"} (${p.playerCode || "—"})`.toLowerCase() === typed)
+        || coPlayers.find((p) => (p.playerCode || "").toLowerCase() === typed);
+      if (!player) return showMsg(errEl, "Pick a player from the list.");
+      const item = coItems.find((i) => i.id === $("co-item").value);
+      if (!item) return showMsg(errEl, "Pick an item.");
+      const qty = Math.floor(Number($("co-qty").value));
+      if (!(qty >= 1 && qty <= 99)) return showMsg(errEl, "Quantity must be between 1 and 99.");
+      if (!confirm(`Create this order?\n\n${player.name} — ${item.name || "item"}${qty > 1 ? " ×" + qty : ""}\n${(item.priceCoins ?? 0) * qty} coins will be taken from ${player.name}.`)) return;
+      const r = await createOrderForPlayer(player.id, item.id, qty);
+      showMsg(okEl, `Order created for ${r.name}: ${r.item}${qty > 1 ? " ×" + qty : ""}. ${r.total} coins taken, balance now ${r.nb}.`);
+      $("co-player").value = ""; $("co-item").value = ""; $("co-qty").value = "1";
+      initStoreOrdersTab();
+    } catch (err) {
+      console.error(err);
+      if (err.message === "INSUFFICIENT") showMsg(errEl, `Not enough coins. The player has ${err.balance} coins and this order costs ${err.total}. Nothing was changed.`);
+      else if (err.message === "OUT_OF_STOCK") showMsg(errEl, "This item is marked out of stock. Nothing was changed.");
+      else if (err.message === "ITEM_GONE") showMsg(errEl, "This item no longer exists. Nothing was changed.");
+      else if (err.message === "PLAYER_GONE") showMsg(errEl, "This player no longer exists. Nothing was changed.");
+      else showMsg(errEl, "Couldn't create the order. Nothing was changed. Try again.");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
 async function initStoreOrdersTab() {
+  initCreateOrderForm();
   const loadingEl = $("so-loading");
   const tableEl = $("so-table");
   const tbody = $("so-tbody");
@@ -3342,7 +3506,7 @@ async function initStoreOrdersTab() {
         tr.style.opacity = "0.55";
         tr.innerHTML = `
         <td>${escapeHtml(o.playerName || "—")}</td>
-        <td><s>${escapeHtml(o.itemName || "—")}</s></td>
+        <td><s>${escapeHtml(o.itemName || "—")}</s>${o.createdByAdmin ? ` <span style="font-size:11px; color:var(--text-soft);">· by admin</span>` : ""}</td>
         <td>${o.quantity ?? 1}</td>
         <td>${o.totalCoins ?? o.priceCoins ?? 0}</td>
         <td>${date}</td>
@@ -3358,7 +3522,7 @@ async function initStoreOrdersTab() {
         .map((n) => `<option value="${escapeHtml(n)}" ${n === by ? "selected" : ""}>${escapeHtml(n)}</option>`).join("");
       tr.innerHTML = `
         <td>${escapeHtml(o.playerName || "—")}</td>
-        <td>${escapeHtml(o.itemName || "—")}</td>
+        <td>${escapeHtml(o.itemName || "—")}${o.createdByAdmin ? ` <span style="font-size:11px; color:var(--ball);">· created by admin</span>` : ""}</td>
         <td>${o.quantity ?? 1}</td>
         <td>${o.totalCoins ?? o.priceCoins ?? 0}</td>
         <td>${date}</td>

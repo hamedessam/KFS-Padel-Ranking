@@ -53,6 +53,7 @@
         <button class="admin-tab-btn" data-admin-tab="market" type="button">Market</button>
         <button class="admin-tab-btn" data-admin-tab="rules" type="button">Rules</button>
         <button class="admin-tab-btn" data-admin-tab="stats" type="button">Stats</button>
+        <button class="admin-tab-btn" data-admin-tab="player-view" type="button">Player View</button>
         <button class="admin-tab-btn" data-admin-tab="designs" type="button">Designs</button>
               </div>
 
@@ -638,6 +639,24 @@
         </div>
       </div>
 
+      <!-- ============ TAB: PLAYER VIEW (read-only) ============ -->
+      <div class="admin-tab-panel hidden" id="admin-tab-player-view">
+        <div class="panel">
+          <h1>Player View</h1>
+          <p class="sub">See what a player has: rank, coins, recent matches, coin history and orders. Read-only — nothing here changes anything.</p>
+          <div class="msg error" id="pvw-error"></div>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+            <div style="flex:1; min-width:220px;">
+              <label for="pvw-player">Player</label>
+              <input type="text" id="pvw-player" list="pvw-player-list" placeholder="Type a name or PX code" autocomplete="off">
+              <datalist id="pvw-player-list"></datalist>
+            </div>
+            <button type="button" class="btn btn-primary" id="pvw-btn">Show</button>
+          </div>
+          <div id="pvw-body" style="margin-top:16px;"></div>
+        </div>
+      </div>
+
       <!-- ============ TAB: STATS ============ -->
       <div class="admin-tab-panel hidden" id="admin-tab-stats">
         <div class="panel">
@@ -812,6 +831,29 @@
           <div class="msg error" id="eif-error"></div>
           <div id="eif-list" style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px;"></div>
           <button type="button" class="btn btn-primary" id="eif-btn">Save filters</button>
+        </div>
+
+        <div class="panel" style="margin-top:16px;">
+          <h1>Create an order for a player</h1>
+          <p class="sub">Works like a normal purchase: the coins are taken from the player and the order shows below as created by you.</p>
+          <div class="msg error" id="co-error"></div>
+          <div class="msg success" id="co-success"></div>
+          <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end;">
+            <div style="flex:1; min-width:200px;">
+              <label for="co-player">Player</label>
+              <input type="text" id="co-player" list="co-player-list" placeholder="Type a name or PX code" autocomplete="off">
+              <datalist id="co-player-list"></datalist>
+            </div>
+            <div style="flex:1; min-width:200px;">
+              <label for="co-item">Item</label>
+              <select id="co-item"><option value="">Select an item…</option></select>
+            </div>
+            <div style="width:90px;">
+              <label for="co-qty">Qty</label>
+              <input type="number" id="co-qty" min="1" max="99" value="1">
+            </div>
+            <button type="button" class="btn btn-primary" id="co-btn">Create order</button>
+          </div>
         </div>
 
         <div class="panel" style="margin-top:16px; margin-bottom:16px;">
