@@ -1736,7 +1736,6 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 .tc-silver { --c: #b9c2c8; --cl: #f4f8fa; --cd: #566067; --c80: rgba(185,194,200,.8); --c55: rgba(185,194,200,.55); --c40: rgba(185,194,200,.4); --c35: rgba(185,194,200,.35); --tx: #161b1e; }
 .tc-stage { position: relative; height: 112px; border-radius: 15px 15px 0 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
   background: radial-gradient(ellipse at 50% 62%, var(--c55), transparent 68%), linear-gradient(180deg, #1a1a1a, #0a0a0a); }
-.tc-rar { position: absolute; top: 8px; inset-inline-start: 8px; font-size: 10px; font-weight: 800; letter-spacing: .08em; color: var(--tx); background: var(--c); padding: 2px 7px; border-radius: 20px; }
 .tc-no { position: absolute; top: 8px; inset-inline-end: 9px; font-family: var(--font-mono); font-size: 11px; color: var(--c); }
 .tc-trophy { margin-top: 6px; filter: drop-shadow(0 10px 10px rgba(0,0,0,.8)) drop-shadow(0 0 14px var(--c55)); display: flex; }
 .tc-trophy .tc-l { stop-color: var(--cl); } .tc-trophy .tc-m { stop-color: var(--c); } .tc-trophy .tc-d { stop-color: var(--cd); }
@@ -1745,3 +1744,7 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 .tc-info b { font-size: 14px; color: var(--text); line-height: 1.3; }
 .tc-info small { font-size: 11.5px; color: var(--text-soft); line-height: 1.4; margin-bottom: 3px; }
 .tc-score { display: inline-block; font-family: var(--font-mono); font-size: 15px; font-weight: 700; color: var(--c); border: 0.5px solid var(--c55); border-radius: 20px; padding: 2px 14px; }
+.tc-filter { display: flex; gap: 8px; margin: 0 0 12px; }
+.tc-chip { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 6px; font-family: inherit; font-size: 12.5px; font-weight: 700; color: var(--text-soft); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.tc-chip b { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; }
+.tc-chip.active { color: var(--gold); border-color: rgba(227,183,78,.55); background: rgba(227,183,78,.1); }

@@ -583,7 +583,7 @@ function cabinetHtml(id, open = false, full = false) {
     const partner = (won ? r.win : r.lose).find((x) => x !== id);
     const sub = [dateLabel(r.at), partner && cabPartnerName(partner) ? t("cab_with").replace("{name}", h2hEsc(cabPartnerName(partner))) : ""].filter(Boolean).join(" · ");
     if (full) { // own Trophies tab: a collectible card per Final (numbered oldest first)
-      return `<div class="tc ${won ? "tc-gold" : "tc-silver"}"><div class="tc-stage"><span class="tc-rar">${t(won ? "cab_rarity_champ" : "cab_rarity_runner")}</span><span class="tc-no" dir="ltr">No.${String(mine.length - i).padStart(2, "0")}</span><div class="tc-trophy">${tcTrophy()}</div><i class="tc-floor"></i></div>
+      return `<div class="tc ${won ? "tc-gold" : "tc-silver"}" data-k="${won ? "g" : "s"}"><div class="tc-stage"><span class="tc-no" dir="ltr">No.${String(mine.length - i).padStart(2, "0")}</span><div class="tc-trophy">${tcTrophy()}</div><i class="tc-floor"></i></div>
         <div class="tc-info"><b>${h2hEsc(tName(r.tid) || t("cab_tournament"))}</b><small>${sub}</small><span class="tc-score" dir="ltr">${won ? r.score[0] : r.score[1]} – ${won ? r.score[1] : r.score[0]}</span></div></div>`;
     }
     return `<div class="rv-row cab-row"><span class="rv-ic ${won ? "gold" : "silver"}">${TROPHY_SVG}</span>
@@ -592,7 +592,14 @@ function cabinetHtml(id, open = false, full = false) {
   });
   // Own profile (Trophies tab, full = true) lists everything; another player's profile shows the latest two and the rest behind "Show all".
   const head = `<div class="rv-hd"><span>${TROPHY_SVG} ${t("cab_title")}</span><small>${t("cab_summary").replace("{c}", nWin).replace("{r}", mine.length - nWin)}</small></div>`;
-  if (full) return head + `<div class="tc-grid">${rows.join("")}</div>`;
+  if (full) {
+    // Filter chips only when there is something to filter (both kinds exist); counts shown on each chip.
+    const chips = nWin && nWin < mine.length
+      ? `<div class="tc-filter">${[["all", mine.length, "cab_f_all"], ["g", nWin, "cab_f_champ"], ["s", mine.length - nWin, "cab_f_runner"]]
+          .map(([k, n, key]) => `<button type="button" class="tc-chip${k === "all" ? " active" : ""}" data-f="${k}">${t(key)} <b>${n}</b></button>`).join("")}</div>`
+      : "";
+    return head + chips + `<div class="tc-grid">${rows.join("")}</div>`;
+  }
   if (rows.length <= 2) return head + rows.join("");
   return `${head}${rows.slice(0, 2).join("")}<div class="cab-list${open ? "" : " hidden"}">${rows.slice(2).join("")}</div>
     <button class="h2h-toggle cab-toggle${open ? " open" : ""}" type="button" aria-expanded="${open}"><span>${t(open ? "cab_show_less" : "cab_show_all").replace("{n}", rows.length)}</span><i></i></button>`;
@@ -601,10 +608,12 @@ function paintCabinet(pfx, p) {
   const box = $(`${pfx}-cabinet`);
   if (!box) return;
   const keepOpen = box.dataset.pid === p.id && box.dataset.open === "1"; // a redraw of the same player keeps it as the user left it
+  const keepFilter = box.dataset.pid === p.id ? box.dataset.f || "all" : "all"; // same: the chosen filter survives a redraw
   const html = cabinetHtml(p.id, keepOpen, pfx === "pf");
   box.dataset.pid = p.id; box.dataset.open = keepOpen ? "1" : "0";
   box.classList.toggle("tc-plain", pfx === "pf"); // the cards are the frame on the own Trophies tab
   box.innerHTML = html;
+  if (pfx === "pf") applyCabFilter(box, keepFilter);
   box.classList.toggle("hidden", !html);
   if (pfx === "pf") { // count of titles on the Trophies sub-tab button
     const badge = $("pf-trophy-badge"), n = titlesOf(p.id);
@@ -629,6 +638,18 @@ function paintCabinet(pfx, p) {
     ensureTournamentsData().then(again).catch(() => {});
   }
 }
+
+// Trophies tab filter: All / Champion / Runner-up. Only hides cards, so nothing is refetched or redrawn.
+function applyCabFilter(box, f) {
+  if (!box.querySelector(".tc-chip")) f = "all"; // no chips (one kind only) = nothing to filter
+  box.dataset.f = f;
+  box.querySelectorAll(".tc-chip").forEach((c) => c.classList.toggle("active", c.dataset.f === f));
+  box.querySelectorAll(".tc").forEach((c) => c.classList.toggle("hidden", f !== "all" && c.dataset.k !== f));
+}
+$("pf-cabinet").addEventListener("click", (e) => {
+  const chip = e.target.closest(".tc-chip");
+  if (chip) applyCabFilter($("pf-cabinet"), chip.dataset.f);
+});
 
 ["pf", "pv"].forEach((pfx) => $(`${pfx}-cabinet`).addEventListener("click", (e) => {
   const tg = e.target.closest(".cab-toggle");
