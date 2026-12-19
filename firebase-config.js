@@ -27,7 +27,9 @@ const app = initializeApp(firebaseConfig);
 // Auto-detect long polling: some networks / iOS PWAs break the default
 // streaming connection, which shows up as lists that "load forever". With this
 // setting the SDK notices a stalled connection and switches to long polling.
-export const db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+// Long-polling only (no long-lived streaming connection): on iPhone the streaming connection sometimes stalls without
+// disconnecting, which left screens on "Loading". To go back, use:  { experimentalAutoDetectLongPolling: true }
+export const db = initializeFirestore(app, { experimentalForceLongPolling: true });
 export const auth = getAuth(app);
 
 export {
