@@ -266,11 +266,8 @@ function renderBadges(player, elId = "pf-badges") {
     el.innerHTML += `<span class="badge-pill founding">🌟 ${t("badge_founding")}</span>`;
   }
 
-  const matches = player.matchesPlayed ?? 0;
-  let activityKey = "badge_new";
-  if (matches >= 15) activityKey = "badge_veteran";
-  else if (matches >= 3) activityKey = "badge_regular";
-  el.innerHTML += `<span class="badge-pill activity">${t(activityKey)}</span>`;
+  // Only newcomers are flagged; after 3 matches the tags / achievements tell the story.
+  if ((player.matchesPlayed ?? 0) < 3) el.innerHTML += `<span class="badge-pill activity">${t("badge_new")}</span>`;
 }
 
 function showLogin() {
