@@ -487,14 +487,14 @@ export const ACHIEVEMENTS = [
   { id: "seasoned", group: "played", metric: "played", target: 50, v: 1 },
   { id: "centurion", group: "played", metric: "played", target: 100, v: 1 },
   { id: "marathon", group: "played", metric: "played", target: 200, v: 2 },
-  { id: "champion", group: "tournaments", metric: "titles", target: 1, v: 1 },
-  { id: "double_champ", group: "tournaments", metric: "titles", target: 2, v: 1 },
-  { id: "hat_trick", group: "tournaments", metric: "titles", target: 3, v: 1 },
-  { id: "dynasty", group: "tournaments", metric: "titles", target: 5, v: 2 },
-  { id: "hall_of_famer", group: "tournaments", metric: "titles", target: 10, v: 2 },
-  { id: "first_final", group: "tournaments", metric: "finals", target: 1, v: 1 },
-  { id: "finals_3", group: "tournaments", metric: "finals", target: 3, v: 2 },
-  { id: "finals_5", group: "tournaments", metric: "finals", target: 5, v: 2 }
+  { id: "champion", group: "titles", metric: "titles", target: 1, v: 1 },
+  { id: "double_champ", group: "titles", metric: "titles", target: 2, v: 1 },
+  { id: "hat_trick", group: "titles", metric: "titles", target: 3, v: 1 },
+  { id: "dynasty", group: "titles", metric: "titles", target: 5, v: 2 },
+  { id: "hall_of_famer", group: "titles", metric: "titles", target: 10, v: 2 },
+  { id: "first_final", group: "finals", metric: "finals", target: 1, v: 1 },
+  { id: "finals_3", group: "finals", metric: "finals", target: 3, v: 2 },
+  { id: "finals_5", group: "finals", metric: "finals", target: 5, v: 2 }
 ];
 
 // current value of every metric for one player; `history` = finalsHistory rows (newest first)

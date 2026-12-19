@@ -726,7 +726,7 @@ function paintAchievements() {
   const store = achStore(currentPlayer), m = achMetricsNow(currentPlayer);
   const doneN = ACHIEVEMENTS.filter((a) => (store && store[a.id]) || (m[a.metric] ?? 0) >= a.target).length;
   box.innerHTML = `<div class="rv-hd ach-hd"><span>${t("ach_title")}</span><small>${t("ach_summary").replace("{c}", doneN).replace("{n}", ACHIEVEMENTS.length)}</small></div>` +
-    ["wins", "played", "tournaments"].map((g) => {
+    ["wins", "played", "titles", "finals"].map((g) => {
       const list = ACHIEVEMENTS.filter((a) => a.group === g);
       const n = list.filter((a) => (store && store[a.id]) || (m[a.metric] ?? 0) >= a.target).length;
       return `<div class="ach-sec"><span>${t(`ach_group_${g}`)}</span><small>${n} / ${list.length}</small></div><div class="ach-grid">${list.map((a) => achCardHtml(a, m, store)).join("")}</div>`;
