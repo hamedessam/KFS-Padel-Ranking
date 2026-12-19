@@ -3,7 +3,7 @@ import {
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential
 } from "./firebase-config.js";
 import { registerPlayer, unregisterPlayer, addPartner, fetchTeams, findTeamOf, requestToJoinTeam, cancelJoinRequest, acceptJoinRequest, declineJoinRequest, getOpenTeams, myPendingRequestTeams, myIncomingRequests } from "./teams.js";
-import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions, finalsHistory, titleBoard } from "./utils.js";
+import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions, finalsHistory, titleBoard, ACHIEVEMENTS, achievementMetrics, achievementsMet, achievementDates } from "./utils.js";
 import { t, getLang, setLang, applyStaticTranslations } from "./i18n.js";
 import { trackStart, trackStop, trackProfile, trackEvent } from "./tracker.js";
 
@@ -153,6 +153,7 @@ function syncCurrentPlayerFromSnapshot(data) {
   if (!changed) return;
   fields.forEach((f) => { currentPlayer[f] = data[f]; });
   refreshProfileDisplay(currentPlayer);
+  checkAchievements();
   $("mk-balance-value").innerHTML = `${Math.round(currentPlayer.coinsBalance ?? 0)}${COIN_SVG}`;
   leaderboardCache = null; // rank may have moved — next view reloads it
   loadHome();
@@ -183,6 +184,7 @@ function refreshProfileDisplay(player) {
   $("pf-avatar").classList.toggle("founding-ring", isFoundingMember(player));
   $("pf-name").textContent = player.name || "—";
   paintChamp("pf", player);
+  paintAchievements();
   primeChampions(() => { if (currentPlayer && currentPlayer.id === player.id) paintChamp("pf", player); });
   $("pf-code").textContent = player.playerCode || "—";
   $("pf-team-chip").classList.toggle("hidden", !player.teamMember);
@@ -613,7 +615,7 @@ function paintCabinet(pfx, p) {
   box.dataset.pid = p.id; box.dataset.open = keepOpen ? "1" : "0";
   box.classList.toggle("tc-plain", pfx === "pf"); // the cards are the frame on the own Trophies tab
   box.innerHTML = html;
-  if (pfx === "pf") applyCabFilter(box, keepFilter);
+  if (pfx === "pf") { applyCabFilter(box, keepFilter); checkAchievements(); }
   box.classList.toggle("hidden", !html);
   if (pfx === "pf") { // count of titles on the Trophies sub-tab button
     const badge = $("pf-trophy-badge"), n = titlesOf(p.id);
@@ -661,6 +663,94 @@ $("pf-cabinet").addEventListener("click", (e) => {
   box.querySelector(".cab-list").classList.toggle("hidden", !open);
   box.dataset.open = open ? "1" : "0";
 }));
+
+// ---------------- achievements (own profile) ----------------
+// Completed ones are stored on the player doc: achievements = { id: completedAtMs }. The app compares the player's numbers
+// with the targets each time they open it; anything newly reached is saved (with the real date of the match / Final that
+// reached it) and announced once. A player whose doc has no `achievements` yet is "backfilled" silently with their old ones.
+const achStore = (id) => (currentPlayer && currentPlayer.achievements && typeof currentPlayer.achievements === "object" ? currentPlayer.achievements : null);
+const achNewKey = (id) => `padelx_ach_new_${id}`; // ids completed but not looked at yet (per device)
+const achNewList = (id) => { try { return JSON.parse(localStorage.getItem(achNewKey(id)) || "[]"); } catch (e) { return []; } };
+function achMetricsNow(p) { return achievementMetrics(p, (h2hCache.finals && h2hCache.finals.history) || []); }
+let achBusy = false;
+async function checkAchievements() {
+  const p = currentPlayer;
+  if (!p || achBusy || !(h2hCache.finals && h2hCache.finals.history)) return; // needs the Finals loaded
+  const have = achStore(p);
+  const fresh = achievementsMet(achMetricsNow(p)).filter((id) => !(have && have[id]));
+  if (have && !fresh.length) return; // nothing new: no reads, no writes
+  achBusy = true;
+  try {
+    let dates = {};
+    const now = Date.now();
+    if (fresh.length) {
+      let matches = [];
+      try { matches = await loadMyMatches(); } catch (e) { /* no matches: dated today */ }
+      dates = achievementDates(fresh, p.id, matches, h2hCache.finals.history, now);
+    }
+    if (!currentPlayer || currentPlayer.id !== p.id) return;
+    const ref = doc(db, "players", p.id);
+    if (!have) await updateDoc(ref, { achievements: dates });
+    else await updateDoc(ref, Object.fromEntries(Object.keys(dates).map((id) => [`achievements.${id}`, dates[id]])));
+    currentPlayer.achievements = { ...(have || {}), ...dates };
+    if (have && fresh.length) { // a real new one: tell the player and mark the tab
+      try { localStorage.setItem(achNewKey(p.id), JSON.stringify([...new Set([...achNewList(p.id), ...fresh])])); } catch (e) { /* storage blocked */ }
+      showAchievementPopup(fresh);
+    }
+    paintAchievements();
+  } catch (err) {
+    console.error(err); // not saved this time: the next open tries again
+  } finally {
+    achBusy = false;
+  }
+}
+
+function achCardHtml(a, m, store) {
+  const done = !!(store && store[a.id]) || (m[a.metric] ?? 0) >= a.target;
+  const cur = Math.min(m[a.metric] ?? 0, a.target), pct = Math.round((cur / a.target) * 100);
+  const star = `<svg viewBox="0 0 24 24" width="22" height="22" fill="${done ? "currentColor" : "none"}" stroke="currentColor" stroke-width="${done ? 1.5 : 1.8}" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg>`;
+  const check = done ? `<span class="ach-check"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>` : "";
+  const foot = done
+    ? `<span class="ach-done">${t("ach_completed")}</span><span class="ach-date" dir="ltr">${dateLabel((store && store[a.id]) || Date.now())}</span>`
+    : `<span dir="ltr">${cur} / ${a.target}</span><span dir="ltr">${pct}%</span>`;
+  return `<div class="ach${done ? " done" : ""}">${check}<div class="ach-top"><span class="ach-ic">${star}</span><div class="ach-tx"><b>${t(`ach_${a.id}`)}</b><small>${t(`ach_${a.id}_d`)}</small></div></div>
+    <div class="ach-bar"><i style="width:${done ? 100 : pct}%"></i></div><div class="ach-foot">${foot}</div></div>`;
+}
+function paintAchievements() {
+  const box = $("pf-ach");
+  if (!box || !currentPlayer) return;
+  const store = achStore(currentPlayer), m = achMetricsNow(currentPlayer);
+  const doneN = ACHIEVEMENTS.filter((a) => (store && store[a.id]) || (m[a.metric] ?? 0) >= a.target).length;
+  box.innerHTML = `<div class="rv-hd ach-hd"><span>${t("ach_title")}</span><small>${t("ach_summary").replace("{c}", doneN).replace("{n}", ACHIEVEMENTS.length)}</small></div>` +
+    ["wins", "played", "tournaments"].map((g) => {
+      const list = ACHIEVEMENTS.filter((a) => a.group === g);
+      const n = list.filter((a) => (store && store[a.id]) || (m[a.metric] ?? 0) >= a.target).length;
+      return `<div class="ach-sec"><span>${t(`ach_group_${g}`)}</span><small>${n} / ${list.length}</small></div><div class="ach-grid">${list.map((a) => achCardHtml(a, m, store)).join("")}</div>`;
+    }).join("");
+  paintAchBadge();
+}
+function paintAchBadge() {
+  const badge = $("pf-ach-badge");
+  if (!badge || !currentPlayer) return;
+  const n = achNewList(currentPlayer.id).length;
+  badge.textContent = n; badge.classList.toggle("hidden", !n);
+}
+function showAchievementPopup(ids) {
+  const old = document.getElementById("ach-pop");
+  if (old) old.remove();
+  const el = document.createElement("div");
+  el.id = "ach-pop"; el.className = "ach-pop";
+  const one = ids.length === 1;
+  el.innerHTML = `<div class="ach-pop-card" role="dialog" aria-modal="true"><div class="ach-pop-star"><svg viewBox="0 0 24 24" width="40" height="40" fill="currentColor" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/></svg></div>
+    <div class="ach-pop-hd">${t(one ? "ach_new_one" : "ach_new_many")}</div>
+    <div class="ach-pop-list">${ids.map((id) => `<div><b>${t(`ach_${id}`)}</b><small>${t(`ach_${id}_d`)}</small></div>`).join("")}</div>
+    <div class="ach-pop-btns"><button type="button" class="btn btn-primary" data-ach-go>${t("ach_view")}</button><button type="button" class="btn btn-ghost" data-ach-close>${t("ach_close")}</button></div></div>`;
+  el.addEventListener("click", (e) => {
+    if (e.target.closest("[data-ach-go]")) { el.remove(); document.querySelector('#profile-main-subtab-bar [data-profile-subtab="achievements"]')?.click(); return; }
+    if (e.target === el || e.target.closest("[data-ach-close]")) el.remove();
+  });
+  document.body.appendChild(el);
+}
 
 // ---------------- Hall of Fame page (opened from the Leaderboard tab) ----------------
 function hallHtml() {
@@ -1127,6 +1217,13 @@ document.querySelectorAll("#profile-main-subtab-bar .subtab-btn").forEach((btn) 
     $("profile-subtab-main").classList.toggle("hidden", btn.dataset.profileSubtab !== "main");
     $("profile-subtab-history").classList.toggle("hidden", btn.dataset.profileSubtab !== "history");
     $("profile-subtab-trophies").classList.toggle("hidden", btn.dataset.profileSubtab !== "trophies");
+    $("profile-subtab-achievements").classList.toggle("hidden", btn.dataset.profileSubtab !== "achievements");
+    if (btn.dataset.profileSubtab === "achievements") {
+      paintAchievements();
+      primeChampions(() => { paintAchievements(); checkAchievements(); });
+      try { localStorage.removeItem(achNewKey(currentPlayer.id)); } catch (e) { /* storage blocked */ }
+      paintAchBadge();
+    }
     if (btn.dataset.profileSubtab === "trophies") {
       paintCabinet("pf", currentPlayer);
       primeChampions(() => paintCabinet("pf", currentPlayer));

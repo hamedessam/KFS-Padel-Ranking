@@ -467,3 +467,53 @@ export function latestChampions(finals) {
   const w = best.g1 > best.g2;
   return { tid: best.tid, at: best.at, ids: w ? best.t1 : best.t2, score: w ? [best.g1, best.g2] : [best.g2, best.g1] };
 }
+
+// ---------------- achievements ----------------
+// Each one is "metric >= target". Metrics come from numbers the app already has: wins / matchesPlayed on the player,
+// and the player's Finals (reached / won) from the cached Final matches. Which ones a player has completed (and when)
+// is stored on the player doc as `achievements: { id: completedAtMs }`.
+export const ACHIEVEMENTS = [
+  { id: "first_win", group: "wins", metric: "wins", target: 1 },
+  { id: "winner", group: "wins", metric: "wins", target: 5 },
+  { id: "on_a_roll", group: "wins", metric: "wins", target: 10 },
+  { id: "dominator", group: "wins", metric: "wins", target: 25 },
+  { id: "starter", group: "played", metric: "played", target: 5 },
+  { id: "hooked", group: "played", metric: "played", target: 15 },
+  { id: "seasoned", group: "played", metric: "played", target: 50 },
+  { id: "centurion", group: "played", metric: "played", target: 100 },
+  { id: "first_final", group: "tournaments", metric: "finals", target: 1 },
+  { id: "champion", group: "tournaments", metric: "titles", target: 1 },
+  { id: "double_champ", group: "tournaments", metric: "titles", target: 2 },
+  { id: "hat_trick", group: "tournaments", metric: "titles", target: 3 }
+];
+
+// current value of every metric for one player; `history` = finalsHistory rows (newest first)
+export function achievementMetrics(player, history) {
+  const mine = (history || []).filter((r) => r.win.includes(player.id) || r.lose.includes(player.id));
+  return { wins: player.wins ?? 0, played: player.matchesPlayed ?? 0, finals: mine.length, titles: mine.filter((r) => r.win.includes(player.id)).length };
+}
+
+// ids the player currently meets
+export function achievementsMet(metrics) {
+  return ACHIEVEMENTS.filter((a) => (metrics[a.metric] ?? 0) >= a.target).map((a) => a.id);
+}
+
+// when each of `ids` was completed: the date of the match / Final that reached the target.
+// `matches` = normalizeMatches output, `history` = finalsHistory rows. Anything that can't be placed on a real match
+// (e.g. numbers older than the stored matches) gets `fallback`.
+export function achievementDates(ids, playerId, matches, history, fallback) {
+  const mine = (matches || []).filter((m) => m.t1.includes(playerId) || m.t2.includes(playerId)).sort((a, b) => a.at - b.at);
+  const wonIt = (m) => (m.t1.includes(playerId) ? m.g1 > m.g2 : m.g2 > m.g1);
+  const wins = mine.filter(wonIt);
+  const fin = (history || []).filter((r) => r.win.includes(playerId) || r.lose.includes(playerId)).sort((a, b) => a.at - b.at);
+  const titles = fin.filter((r) => r.win.includes(playerId));
+  const out = {};
+  ids.forEach((id) => {
+    const a = ACHIEVEMENTS.find((x) => x.id === id);
+    if (!a) return;
+    const list = a.metric === "wins" ? wins : a.metric === "played" ? mine : a.metric === "finals" ? fin : titles;
+    const row = list[a.target - 1];
+    out[id] = row && row.at > 0 ? row.at : fallback;
+  });
+  return out;
+}
