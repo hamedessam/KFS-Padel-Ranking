@@ -472,19 +472,29 @@ export function latestChampions(finals) {
 // Each one is "metric >= target". Metrics come from numbers the app already has: wins / matchesPlayed on the player,
 // and the player's Finals (reached / won) from the cached Final matches. Which ones a player has completed (and when)
 // is stored on the player doc as `achievements: { id: completedAtMs }`.
+// `v` = the version that introduced it. Players already past a newer achievement when it appears get it recorded silently (see ACH_VERSION).
+export const ACH_VERSION = 2;
 export const ACHIEVEMENTS = [
-  { id: "first_win", group: "wins", metric: "wins", target: 1 },
-  { id: "winner", group: "wins", metric: "wins", target: 5 },
-  { id: "on_a_roll", group: "wins", metric: "wins", target: 10 },
-  { id: "dominator", group: "wins", metric: "wins", target: 25 },
-  { id: "starter", group: "played", metric: "played", target: 5 },
-  { id: "hooked", group: "played", metric: "played", target: 15 },
-  { id: "seasoned", group: "played", metric: "played", target: 50 },
-  { id: "centurion", group: "played", metric: "played", target: 100 },
-  { id: "first_final", group: "tournaments", metric: "finals", target: 1 },
-  { id: "champion", group: "tournaments", metric: "titles", target: 1 },
-  { id: "double_champ", group: "tournaments", metric: "titles", target: 2 },
-  { id: "hat_trick", group: "tournaments", metric: "titles", target: 3 }
+  { id: "first_win", group: "wins", metric: "wins", target: 1, v: 1 },
+  { id: "winner", group: "wins", metric: "wins", target: 5, v: 1 },
+  { id: "on_a_roll", group: "wins", metric: "wins", target: 10, v: 1 },
+  { id: "dominator", group: "wins", metric: "wins", target: 25, v: 1 },
+  { id: "unstoppable", group: "wins", metric: "wins", target: 50, v: 2 },
+  { id: "legend", group: "wins", metric: "wins", target: 100, v: 2 },
+  { id: "starter", group: "played", metric: "played", target: 5, v: 1 },
+  { id: "hooked", group: "played", metric: "played", target: 15, v: 1 },
+  { id: "committed", group: "played", metric: "played", target: 30, v: 2 },
+  { id: "seasoned", group: "played", metric: "played", target: 50, v: 1 },
+  { id: "centurion", group: "played", metric: "played", target: 100, v: 1 },
+  { id: "marathon", group: "played", metric: "played", target: 200, v: 2 },
+  { id: "champion", group: "tournaments", metric: "titles", target: 1, v: 1 },
+  { id: "double_champ", group: "tournaments", metric: "titles", target: 2, v: 1 },
+  { id: "hat_trick", group: "tournaments", metric: "titles", target: 3, v: 1 },
+  { id: "dynasty", group: "tournaments", metric: "titles", target: 5, v: 2 },
+  { id: "hall_of_famer", group: "tournaments", metric: "titles", target: 10, v: 2 },
+  { id: "first_final", group: "tournaments", metric: "finals", target: 1, v: 1 },
+  { id: "finals_3", group: "tournaments", metric: "finals", target: 3, v: 2 },
+  { id: "finals_5", group: "tournaments", metric: "finals", target: 5, v: 2 }
 ];
 
 // current value of every metric for one player; `history` = finalsHistory rows (newest first)

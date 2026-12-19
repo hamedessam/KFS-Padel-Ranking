@@ -3,7 +3,7 @@ import {
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential
 } from "./firebase-config.js";
 import { registerPlayer, unregisterPlayer, addPartner, fetchTeams, findTeamOf, requestToJoinTeam, cancelJoinRequest, acceptJoinRequest, declineJoinRequest, getOpenTeams, myPendingRequestTeams, myIncomingRequests } from "./teams.js";
-import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions, finalsHistory, titleBoard, ACHIEVEMENTS, achievementMetrics, achievementsMet, achievementDates } from "./utils.js";
+import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions, finalsHistory, titleBoard, ACHIEVEMENTS, achievementMetrics, achievementsMet, achievementDates, ACH_VERSION } from "./utils.js";
 import { t, getLang, setLang, applyStaticTranslations } from "./i18n.js";
 import { trackStart, trackStop, trackProfile, trackEvent } from "./tracker.js";
 
@@ -677,8 +677,10 @@ async function checkAchievements() {
   const p = currentPlayer;
   if (!p || achBusy || !(h2hCache.finals && h2hCache.finals.history)) return; // needs the Finals loaded
   const have = achStore(p);
+  const ver = have ? (typeof have._v === "number" ? have._v : 1) : ACH_VERSION; // which list the stored map was made against
   const fresh = achievementsMet(achMetricsNow(p)).filter((id) => !(have && have[id]));
-  if (have && !fresh.length) return; // nothing new: no reads, no writes
+  const needVer = !!have && ver < ACH_VERSION;
+  if (have && !fresh.length && !needVer) return; // nothing new: no reads, no writes
   achBusy = true;
   try {
     let dates = {};
@@ -690,12 +692,14 @@ async function checkAchievements() {
     }
     if (!currentPlayer || currentPlayer.id !== p.id) return;
     const ref = doc(db, "players", p.id);
-    if (!have) await updateDoc(ref, { achievements: dates });
-    else await updateDoc(ref, Object.fromEntries(Object.keys(dates).map((id) => [`achievements.${id}`, dates[id]])));
-    currentPlayer.achievements = { ...(have || {}), ...dates };
-    if (have && fresh.length) { // a real new one: tell the player and mark the tab
-      try { localStorage.setItem(achNewKey(p.id), JSON.stringify([...new Set([...achNewList(p.id), ...fresh])])); } catch (e) { /* storage blocked */ }
-      showAchievementPopup(fresh);
+    if (!have) await updateDoc(ref, { achievements: { ...dates, _v: ACH_VERSION } });
+    else await updateDoc(ref, { ...Object.fromEntries(Object.keys(dates).map((id) => [`achievements.${id}`, dates[id]])), ...(needVer ? { "achievements._v": ACH_VERSION } : {}) });
+    currentPlayer.achievements = { ...(have || {}), ...dates, _v: ACH_VERSION };
+    // announce only what was really reached just now; ones that a newer list added and the player already had are recorded silently
+    const loud = have ? fresh.filter((id) => (ACHIEVEMENTS.find((a) => a.id === id).v || 1) <= ver) : [];
+    if (loud.length) {
+      try { localStorage.setItem(achNewKey(p.id), JSON.stringify([...new Set([...achNewList(p.id), ...loud])])); } catch (e) { /* storage blocked */ }
+      showAchievementPopup(loud);
     }
     paintAchievements();
   } catch (err) {
