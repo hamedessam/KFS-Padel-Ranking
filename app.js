@@ -3,7 +3,7 @@ import {
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, updatePassword, EmailAuthProvider, reauthenticateWithCredential
 } from "./firebase-config.js";
 import { registerPlayer, unregisterPlayer, addPartner, fetchTeams, findTeamOf, requestToJoinTeam, cancelJoinRequest, acceptJoinRequest, declineJoinRequest, getOpenTeams, myPendingRequestTeams, myIncomingRequests } from "./teams.js";
-import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions, finalsHistory, titleBoard, ACHIEVEMENTS, achievementMetrics, achievementsMet, achievementDates, ACH_VERSION } from "./utils.js";
+import { hashPassword, randomSalt, tierMeta, tierFromPoints, avatarHtml, isFoundingMember, isRanked, rankFamilyLabel, canFoundTeam, canBePartner, tournamentRanks, playerRankFamily, RANK_FAMILIES, tierProgress, rankEmblemSvg, activityStatus, normalizeMatches, h2hBetween, rivalsOf, titleCounts, winChance, latestChampions, finalsHistory, titleBoard, ACHIEVEMENTS, achievementMetrics, achievementsMet, achievementDates, ACH_VERSION, playerTags, tagOfAchievement } from "./utils.js";
 import { t, getLang, setLang, applyStaticTranslations } from "./i18n.js";
 import { trackStart, trackStop, trackProfile, trackEvent } from "./tracker.js";
 
@@ -556,6 +556,7 @@ function paintChamp(pfx, p) {
   nm.querySelectorAll(".champ-titles").forEach((n) => n.remove());
   nm.insertAdjacentHTML("beforeend", champTitlesHtml(p.id));
   paintCabinet(pfx, p);
+  paintTags(pfx, p);
 }
 
 // ---------------- trophy cabinet (profile) ----------------
@@ -709,6 +710,14 @@ async function checkAchievements() {
   }
 }
 
+// ---- tags: shown on the own profile and on every other player's profile; Finals come from the cached Final matches ----
+const tagPillHtml = (tg) => `<span class="badge-pill tg tg-${tg.level}" title="${tg.name} · ${tg.level}/${tg.max}">${tg.name}<b dir="ltr">Lv.${tg.level}</b></span>`;
+function paintTags(pfx, p) {
+  const el = $(`${pfx}-tags`);
+  if (!el) return;
+  el.innerHTML = playerTags(p, (h2hCache.finals && h2hCache.finals.history) || []).map(tagPillHtml).join("");
+}
+
 function achCardHtml(a, m, store) {
   const done = !!(store && store[a.id]) || (m[a.metric] ?? 0) >= a.target;
   const cur = Math.min(m[a.metric] ?? 0, a.target), pct = Math.round((cur / a.target) * 100);
@@ -717,15 +726,18 @@ function achCardHtml(a, m, store) {
   const foot = done
     ? `<span class="ach-done">${t("ach_completed")}</span><span class="ach-date" dir="ltr">${dateLabel((store && store[a.id]) || Date.now())}</span>`
     : `<span dir="ltr">${cur} / ${a.target}</span><span dir="ltr">${pct}%</span>`;
+  const tg = tagOfAchievement(a.id); // this card gives a tag
   return `<div class="ach${done ? " done" : ""}">${check}<div class="ach-top"><span class="ach-ic">${star}</span><div class="ach-tx"><b>${t(`ach_${a.id}`)}</b><small>${t(`ach_${a.id}_d`)}</small></div></div>
-    <div class="ach-bar"><i style="width:${done ? 100 : pct}%"></i></div><div class="ach-foot">${foot}</div></div>`;
+    <div class="ach-bar"><i style="width:${done ? 100 : pct}%"></i></div><div class="ach-foot">${foot}</div>${tg ? `<div class="ach-tag"><span class="badge-pill tg tg-${tg.level}${done ? "" : " off"}">${tg.name}<b dir="ltr">Lv.${tg.level}</b></span></div>` : ""}</div>`;
 }
 function paintAchievements() {
   const box = $("pf-ach");
   if (!box || !currentPlayer) return;
   const store = achStore(currentPlayer), m = achMetricsNow(currentPlayer);
   const doneN = ACHIEVEMENTS.filter((a) => (store && store[a.id]) || (m[a.metric] ?? 0) >= a.target).length;
+  const mine = playerTags(currentPlayer, (h2hCache.finals && h2hCache.finals.history) || []);
   box.innerHTML = `<div class="rv-hd ach-hd"><span>${t("ach_title")}</span><small>${t("ach_summary").replace("{c}", doneN).replace("{n}", ACHIEVEMENTS.length)}</small></div>` +
+    `<div class="ach-tags"><small>${t("ach_your_tags")}</small><div class="badge-row">${mine.length ? mine.map(tagPillHtml).join("") : `<span class="ach-notags">${t("ach_no_tags")}</span>`}</div></div><div class="ach-hint">${t("ach_tag_hint")}</div>` +
     ["wins", "played", "titles", "finals"].map((g) => {
       const list = ACHIEVEMENTS.filter((a) => a.group === g);
       const n = list.filter((a) => (store && store[a.id]) || (m[a.metric] ?? 0) >= a.target).length;

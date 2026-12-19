@@ -527,3 +527,28 @@ export function achievementDates(ids, playerId, matches, history, fallback) {
   });
   return out;
 }
+
+// ---------------- tags (derived from the achievements, never stored) ----------------
+// One tag per family; the level is how many of that family's achievements the player has reached. The names stay English in both languages.
+export const TAG_FAMILIES = [
+  { id: "dominator", name: "Dominator", metric: "wins", achs: ["on_a_roll", "dominator", "unstoppable", "legend"] },
+  { id: "grinder", name: "Grinder", metric: "played", achs: ["committed", "seasoned", "centurion", "marathon"] },
+  { id: "champion", name: "Champion", metric: "titles", achs: ["champion", "double_champ", "hat_trick", "dynasty", "hall_of_famer"] },
+  { id: "finalist", name: "Finalist", metric: "finals", achs: ["finals_3", "finals_5"] }
+];
+const achTarget = (id) => ACHIEVEMENTS.find((a) => a.id === id).target;
+
+// tags the player holds right now: [{ id, name, level, max }]
+export function playerTags(player, history) {
+  const m = achievementMetrics(player, history);
+  return TAG_FAMILIES.map((f) => ({ id: f.id, name: f.name, level: f.achs.filter((id) => (m[f.metric] ?? 0) >= achTarget(id)).length, max: f.achs.length })).filter((x) => x.level > 0);
+}
+
+// the tag an achievement grants, or null: { id, name, level, max }
+export function tagOfAchievement(achId) {
+  for (const f of TAG_FAMILIES) {
+    const i = f.achs.indexOf(achId);
+    if (i >= 0) return { id: f.id, name: f.name, level: i + 1, max: f.achs.length };
+  }
+  return null;
+}

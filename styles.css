@@ -1776,3 +1776,19 @@ details.rule[open] .rule-chev { transform: rotate(180deg); }
 .ach-pop-hd { color: var(--gold); font-weight: 800; font-size: 13px; letter-spacing: .04em; margin-bottom: 10px; }
 .ach-pop-list b { display: block; font-size: 17px; color: var(--text); margin-top: 6px; } .ach-pop-list small { display: block; font-size: 12.5px; color: var(--text-soft); }
 .ach-pop-btns { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+
+/* ---------- tags (level colours reuse the rank colours) ---------- */
+.tags-row:empty { display: none; }
+.badge-pill.tg { display: inline-flex; align-items: center; gap: 6px; }
+.badge-pill.tg b { font-family: var(--font-mono); font-size: 0.92em; font-weight: 700; opacity: .9; }
+.tg-1 { background: rgba(185,138,90,.18); color: var(--bronze); }
+.tg-2 { background: rgba(185,194,200,.16); color: var(--silver); }
+.tg-3 { background: rgba(227,183,78,.18); color: var(--gold); }
+.tg-4 { background: rgba(127,214,245,.16); color: var(--diamond); }
+.tg-5 { background: rgba(185,140,255,.18); color: var(--elite); }
+.badge-pill.tg.off { background: transparent; color: #6b6b66; border: 1px dashed #3a3a36; }
+.ach-tag { margin-top: 8px; }
+.ach-tags { background: var(--panel); border: 1px solid #2a2a2a; border-radius: 12px; padding: 10px 11px; margin-bottom: 8px; }
+.ach-tags > small { display: block; font-size: 11.5px; color: var(--text-soft); margin-bottom: 7px; }
+.ach-notags { font-size: 12px; color: var(--text-soft); }
+.ach-hint { font-size: 11.5px; color: var(--text-soft); margin: 0 2px 4px; }
