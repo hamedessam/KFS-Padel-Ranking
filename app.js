@@ -128,6 +128,9 @@ function startSessionWatch(player) {
   stopSessionWatch();
   sessionUnsub = onSnapshot(doc(db, "players", player.id), (snap) => {
     if (!snap.exists()) {
+      // A snapshot answered only from the local cache (connection stalled, or reset by resetConnection()) says "not found"
+      // for a document that simply hasn't been downloaded yet. Only a server answer can mean the account was really removed.
+      if (snap.metadata && snap.metadata.fromCache) return;
       forceLogout("forced_logout_deleted");
       return;
     }
