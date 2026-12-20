@@ -4405,7 +4405,8 @@ function resultsImageData(placement, rows) {
     move: Math.sign(tierPos(r.after) - tierPos(r.before)), // 1 = moved up a tier, -1 = dropped, 0 = same tier
     before: Math.round(r.before),
     after: Math.round(r.after),
-    delta: r.after - r.before
+    delta: r.after - r.before,
+    protection: r.protection || 0 // part of the change that came from the protection top-up
   })).sort((x, y) => y.delta - x.delta);
   players.promoted = players.filter((p) => p.move > 0).length;
   players.dropped = players.filter((p) => p.move < 0).length;
@@ -4616,6 +4617,12 @@ async function drawResultsImage(canvas, data, format) {
       } else {
         ctx.fillText(p.tier, px, mid + 22);
       }
+      if (p.protection > 0) {
+        // protection top-up (already included in the change above): small gold note at the end of the line
+        const endX = px + ctx.measureText(p.tier).width + (p.move !== 0 ? 18 : 0);
+        ctx.fillStyle = GOLD;
+        ctx.fillText(` · prot +${p.protection.toFixed(1)}`, endX, mid + 22);
+      }
     } else {
       if (p.move !== 0) {
         ctx.font = `700 21px Cairo, sans-serif`;
@@ -4645,9 +4652,9 @@ async function makeResultsImage(format) {
     const t = rs.tournament;
     let rows = null;
     if (t.pointsApplied && t.appliedSummary) {
-      rows = Object.values(t.appliedSummary).map((p) => ({ name: p.name, before: p.before.rating, after: p.after.rating }));
+      rows = Object.values(t.appliedSummary).map((p) => ({ name: p.name, before: p.before.rating, after: p.after.rating, protection: p.protection }));
     } else if (rs.calc) {
-      rows = rs.calc.players.map((p) => ({ name: p.name, before: p.before.rating, after: p.after.rating }));
+      rows = rs.calc.players.map((p) => ({ name: p.name, before: p.before.rating, after: p.after.rating, protection: p.protection }));
     }
     if (!rows || !rows.length) { out.innerHTML = '<div class="msg error show">Calculate the points first.</div>'; return; }
     const data = resultsImageData(rs.bracket ? rs.bracket.placement : null, rows);
