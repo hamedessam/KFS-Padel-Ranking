@@ -3,7 +3,7 @@ import {
   query, orderBy, where, runTransaction, writeBatch, increment, arrayUnion, serverTimestamp, Timestamp,
   auth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged
 } from "./firebase-config.js";
-import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily, rankEmblemSvg, cairoDay, aggregateUsage } from "./utils.js";
+import { hashPassword, randomSalt, generatePassword, playerCodeFromSeq, tierMeta, tierFromPoints, isFoundingMember, computeMatchPointChanges, isRanked, activityStatus, tierStartOptions, RANK_FAMILIES, tournamentRanks, playerRankFamily, rankEmblemSvg, cairoDay, aggregateUsage } from "./utils.js";
 import { monthRange, computeMonthly, drawDesign } from "./designs.js";
 import { fetchTeams, assignToSlot, removeFromTeam, unregisterPlayer, setTeamGroup, setTeamGroups } from "./teams.js";
 import {
@@ -367,10 +367,12 @@ $("pvw-player").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.
 // ---------------- Designs tab (monthly pictures, made by designs.js) ----------------
 // Reads one month of matches / rating history only when "Load month" is pressed (a few hundred reads).
 const ds = { result: null, ym: "" };
+const dsPhotos = {}; // optional better photos picked from this device for a design ("<designId>:<index>" -> blob url). Only used to draw the picture; never saved anywhere.
 $("ds-month").value = cairoDay().slice(0, 7);
 
 async function loadDesignsMonth() {
   hideMsg($("ds-error"));
+  Object.keys(dsPhotos).forEach((k) => { URL.revokeObjectURL(dsPhotos[k]); delete dsPhotos[k]; });
   const ym = $("ds-month").value;
   if (!/^\d{4}-\d{2}$/.test(ym)) { showMsg($("ds-error"), "Pick a month first."); return; }
   $("ds-loading").classList.remove("hidden");
@@ -382,7 +384,8 @@ async function loadDesignsMonth() {
     const plain = (snap, pick) => { const out = []; snap.forEach((d) => out.push(pick ? pick(d) : { id: d.id, ...d.data() })); return out; };
     ds.result = computeMonthly({
       ym,
-      players: plain(pSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, ratingPoints: x.ratingPoints ?? null, avatarUrl: x.avatarUrl || "" }; }),
+      // isActive / inactive: same rules as the app's leaderboard, so the leaderboard picture shows the same numbers players see
+      players: plain(pSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, ratingPoints: x.ratingPoints ?? null, avatarUrl: x.avatarUrl || "", isActive: x.isActive !== false, inactive: activityStatus({ id: d.id, ...x }, plain(tSnap)).inactive }; }),
       matches: plain(mSnap), history: plain(hSnap),
       tournaments: plain(tSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, pointsApplied: x.pointsApplied, appliedSummary: x.appliedSummary }; }),
       tiersEnabled: cfg.exists() ? !!cfg.data().tiersEnabled : false
@@ -409,7 +412,10 @@ function renderDesignsList() {
         <div style="font-size:12px; color:var(--text-soft); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(d.available ? d.preview || "" : d.note || "")}</div>
       </div>
       ${d.available ? `<button class="btn btn-ghost btn-sm" data-ds-make="${escapeHtml(d.id)}" data-ds-format="post" type="button">Post</button><button class="btn btn-ghost btn-sm" data-ds-make="${escapeHtml(d.id)}" data-ds-format="story" type="button">Story</button>` : ""}
-    </div>`).join("")).join("");
+    </div>${d.available && d.kind === "duo" ? `<div style="padding:8px 0 12px; border-bottom:1px solid var(--border);">
+      <div style="font-size:12px; color:var(--text-soft); margin-bottom:6px;">Optional: pick a sharper photo for the picture (from this device). It is only used to draw the image and is not saved anywhere. Without one, the saved profile photo is used.</div>
+      ${d.entries.map((en, i) => `<label style="display:flex; align-items:center; gap:8px; font-size:13px; margin:4px 0;"><span style="min-width:120px;">${escapeHtml(en.name)}</span><input type="file" accept="image/*" data-ds-photo="${escapeHtml(d.id)}:${i}"><span id="ds-photo-ok-${escapeHtml(d.id)}-${i}" style="color:var(--ball);"></span></label>`).join("")}
+    </div>` : ""}`).join("")).join("");
 }
 
 async function makeDesign(id, format) {
@@ -418,7 +424,9 @@ async function makeDesign(id, format) {
   out.innerHTML = '<span class="spinner"></span> Creating the image...';
   try {
     const canvas = document.createElement("canvas");
-    await drawDesign(canvas, d, format);
+    // a sharper photo picked for this design (if any) replaces the saved one for this picture only
+    const drawn = d.kind === "duo" ? { ...d, entries: d.entries.map((en, i) => ({ ...en, avatarUrl: dsPhotos[`${id}:${i}`] || en.avatarUrl })) } : d;
+    await drawDesign(canvas, drawn, format);
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     const url = URL.createObjectURL(blob), fileName = `padel-x-${id}-${ds.ym}-${format}.png`;
     out.innerHTML = `<img src="${url}" alt="${escapeHtml(d.title)}" style="width:100%; max-width:440px; border-radius:14px; border:1px solid var(--border); display:block;">
@@ -445,6 +453,15 @@ $("ds-load").addEventListener("click", loadDesignsMonth);
 $("ds-list").addEventListener("click", (e) => {
   const b = e.target.closest("[data-ds-make]");
   if (b) { hideMsg($("ds-error")); makeDesign(b.dataset.dsMake, b.dataset.dsFormat); }
+});
+$("ds-list").addEventListener("change", (e) => {
+  const inp = e.target.closest("[data-ds-photo]");
+  if (!inp) return;
+  const key = inp.dataset.dsPhoto, ok = document.getElementById("ds-photo-ok-" + key.replace(":", "-"));
+  if (dsPhotos[key]) { URL.revokeObjectURL(dsPhotos[key]); delete dsPhotos[key]; }
+  const file = inp.files && inp.files[0];
+  if (file && /^image\//.test(file.type)) { dsPhotos[key] = URL.createObjectURL(file); if (ok) ok.textContent = "✓ will be used"; }
+  else { inp.value = ""; if (ok) ok.textContent = ""; }
 });
 
 $("admin-logout").addEventListener("click", async () => {

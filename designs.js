@@ -102,6 +102,20 @@ export function computeMonthly({ ym, players, matches, history, tournaments, tie
   const ranked = players.filter(isRanked).sort((a, b) => b.ratingPoints - a.ratingPoints || String(a.name).localeCompare(String(b.name)));
   const boards = [{ key: "all", label: "OVERALL", list: ranked }];
   if (tiersEnabled) RANK_FAMILIES.forEach((f) => { const l = ranked.filter((p) => playerRankFamily(p) === f); if (l.length) boards.push({ key: f, label: `${f.toUpperCase()} LEADERBOARD`, list: l }); });
+  // the leaderboard as players see it in the app (shared numbers on equal points, inactive players left out)
+  {
+    const lb = ranked.filter((p) => p.isActive !== false && !p.inactive);
+    if (lb.length >= 4) {
+      let prevPts = null, prevRank = 0;
+      const entries = lb.slice(0, 15).map((p, i) => {
+        const rank = i > 0 && p.ratingPoints === prevPts ? prevRank : i + 1;
+        prevPts = p.ratingPoints; prevRank = rank;
+        return { rank, name: p.name, avatarUrl: p.avatarUrl || "", family: playerRankFamily(p), tier: tierText(p.ratingPoints), value: fmt(p.ratingPoints) };
+      });
+      add({ id: "board-all", group: "Leaderboard look", title: "Leaderboard · top players (like the app)", kind: "board", tag: "LEADERBOARD", month: M, sub: "Top players by rating points", accent: "lime",
+        entries, preview: entries.slice(0, 4).map((e) => `${e.rank}. ${e.name}`).join(" · ") });
+    } else none("board-all", "Leaderboard look", "Leaderboard · top players (like the app)", "Needs at least 4 active ranked players.");
+  }
   boards.forEach((b) => {
     const t1 = b.list[0], name = b.key === "all" ? "Overall" : cap(b.key);
     if (t1) {
@@ -396,6 +410,7 @@ export async function drawDesign(canvas, d, format) {
       ctx.beginPath(); ctx.moveTo(x + 30, y); ctx.arcTo(x + cw, y, x + cw, y + photoH, 30); ctx.lineTo(x + cw, y + photoH); ctx.lineTo(x, y + photoH); ctx.arcTo(x, y, x + cw, y, 30); ctx.closePath(); ctx.clip();
       ctx.fillStyle = "#1c1c1c"; ctx.fillRect(x, y, cw, photoH);
       const img = await loadPhoto(e.avatarUrl);
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
       if (img && img.width && img.height) {
         const sc = Math.max(cw / img.width, photoH / img.height), dw = img.width * sc, dh = img.height * sc;
         ctx.drawImage(img, x + (cw - dw) / 2, y + (photoH - dh) / 2, dw, dh);
@@ -417,7 +432,62 @@ export async function drawDesign(canvas, d, format) {
     fitText(d.unit, W / 2, by + bannerH / 2 + 78, CW - 90, 700, 24, 16, "mono", SOFT, "center");
   };
 
-  await ({ hero, podium, list, promos, upset, numbers, pair, duo }[d.kind])();
+  // ---- board: the app's leaderboard look — podium (shared numbers allowed) then rows ----
+  const board = async () => {
+    const es = d.entries || [];
+    const photos = await Promise.all(es.map((e) => loadPhoto(e.avatarUrl)));
+    const avatar = (cx, cy, r, i, ring) => {
+      const e = es[i], img = photos[i];
+      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = "#1c1c1c"; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+      if (img && img.width && img.height) {
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+        const sc = Math.max((r * 2) / img.width, (r * 2) / img.height), dw = img.width * sc, dh = img.height * sc;
+        ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+      } else { ctx.textAlign = "center"; setFont(900, r * 1.0); ctx.fillStyle = ring; ctx.fillText((e.name || "?").trim().charAt(0).toUpperCase(), cx, cy + r * 0.36); }
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(cx, cy, r + 3, 0, Math.PI * 2); ctx.strokeStyle = ring; ctx.lineWidth = 5; ctx.stroke();
+    };
+    const crownAt = (cx, y) => { ctx.fillStyle = LIME; ctx.beginPath(); const s = 1.5; [[2, 16], [0, 4], [7, 9], [13, 1], [19, 9], [26, 4], [24, 16]].forEach(([px, py], k) => { const X2 = cx - 13 * s + px * s, Y2 = y + py * s; k ? ctx.lineTo(X2, Y2) : ctx.moveTo(X2, Y2); }); ctx.closePath(); ctx.fill(); };
+    const tied = es[1] && es[0].rank === es[1].rank;
+    const order = tied ? [0, 1, 2] : [1, 0, 2];
+    const colW = (CW - 2 * 20) / 3, barH = { 1: 118, 2: 82, 3: 58 };
+    const podH = story ? 520 : 440, floor = top + podH;
+    order.forEach((idx, slot) => {
+      const e = es[idx]; if (!e) return;
+      const pos = Math.min(e.rank, 3), x0 = X + slot * (colW + 20), cx = x0 + colW / 2, ring = RANK_COLORS[e.family] || SOFT;
+      const r = pos === 1 ? 74 : 60, bh = barH[pos], by = floor - bh;
+      const first = pos === 1;
+      // stacked upwards from the bar: points, tier, name, avatar, crown
+      let y = by - 14;
+      fitText(e.value, cx, y, colW - 10, 700, first ? 32 : 28, 20, "mono", TEXT, "center"); y -= first ? 44 : 40;
+      fitText(e.tier, cx, y, colW - 40, 700, 24, 16, "cairo", ring, "center"); y -= 36;
+      fitText(e.name, cx, y, colW - 10, 900, first ? 34 : 30, 18, "cairo", TEXT, "center"); y -= first ? 40 : 36;
+      avatar(cx, y - r, r, idx, ring); y -= r * 2 + 10;
+      if (first) crownAt(cx, y - 32);
+      ctx.fillStyle = first ? "rgba(201,242,76,0.08)" : PANEL; round(x0, by, colW, bh, 20); ctx.fill();
+      ctx.strokeStyle = first ? "rgba(201,242,76,0.5)" : LINE; ctx.lineWidth = 2; ctx.stroke();
+      fitText(String(e.rank), cx, by + bh / 2 + (first ? 16 : 12), colW - 20, 700, first ? 46 : 38, 20, "mono", first ? LIME : SOFT, "center");
+    });
+    // rows after the podium
+    const gap = 9, rowsTop = floor + 22;
+    const fitRows = Math.max(1, Math.floor((bottom - rowsTop + gap) / (70 + gap)));
+    const rest = es.slice(3, 3 + fitRows);
+    const rowH = Math.min(92, (bottom - rowsTop + gap) / Math.max(1, rest.length) - gap); // spread the rows so the list reaches the bottom
+    for (let k = 0; k < rest.length; k++) {
+      const i = k + 3, e = es[i], ry = rowsTop + k * (rowH + gap), ring = RANK_COLORS[e.family] || SOFT;
+      ctx.fillStyle = PANEL; round(X, ry, CW, rowH, 22); ctx.fill();
+      ctx.strokeStyle = ring; ctx.globalAlpha = 0.45; ctx.lineWidth = 2; ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.textAlign = "center"; setFont(700, 30, "mono"); ctx.fillStyle = SOFT; ctx.fillText(String(e.rank), X + 44, ry + rowH / 2 + 11);
+      avatar(X + 120, ry + rowH / 2, 28, i, ring);
+      const vx = X + CW - 34; ctx.textAlign = "right"; setFont(700, 34, "mono"); const vw = ctx.measureText(e.value).width; ctx.fillStyle = TEXT; ctx.fillText(e.value, vx, ry + rowH / 2 + 12);
+      fitText(e.name, X + 168, ry + 34, CW - 168 - 34 - vw - 20, 700, 30, 18, "cairo", TEXT, "left");
+      await drawEmblem(e.family, X + 180, ry + 55, 24);
+      fitText(e.tier, X + 202, ry + 62, 300, 600, 21, 14, "cairo", ring, "left");
+    }
+  };
+
+  await ({ hero, podium, list, promos, upset, numbers, pair, duo, board }[d.kind])();
 
   ctx.textAlign = "center"; setFont(700, 24, "mono"); ctx.fillStyle = SOFT; ctx.fillText("padelx.me", W / 2, bottom + (story ? 56 : 46));
   return canvas;
