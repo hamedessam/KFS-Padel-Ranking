@@ -1387,19 +1387,30 @@ async function ensureLeaderboardData(forceRefresh = false) {
   // Unranked players (ratingPoints null) count as 0, so they sit at the end.
   leaderboardRaw = snap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (b.ratingPoints ?? 0) - (a.ratingPoints ?? 0));
+    .sort((a, b) => (b.ratingPoints ?? 0) - (a.ratingPoints ?? 0) || String(a.name || "").localeCompare(String(b.name || ""))); // equal points: A-Z, only for the display order
   let tournaments = [];
   try { tournaments = await ensureTournamentsData(); } catch (err) { console.error(err); } // without it everybody counts as active
   rebuildLeaderboard(tournaments);
   return leaderboardCache;
 }
 
+// Numbers a list that is already sorted by points. Players on exactly the same points share
+// a number (1, 1, 3 ...) — the next number skips, like in sports tables.
+function withSharedRanks(list) {
+  let prevPts = null, prevRank = 0;
+  return list.map((p, i) => {
+    const pts = p.ratingPoints ?? 0;
+    const rank = i > 0 && pts === prevPts ? prevRank : i + 1;
+    prevPts = pts; prevRank = rank;
+    return { ...p, rank };
+  });
+}
+
 // Works out who is active / inactive (see activityStatus in utils.js) and numbers the
-// active players 1..N by points; inactive players come after them with no number.
+// active players 1..N by points (ties share a number); inactive players come after them with no number.
 function rebuildLeaderboard(tournaments) {
   const withActivity = leaderboardRaw.map((p) => ({ ...p, ...activityStatus(p, tournaments) }));
-  let n = 0;
-  const active = withActivity.filter((p) => !p.inactive).map((p) => ({ ...p, rank: ++n }));
+  const active = withSharedRanks(withActivity.filter((p) => !p.inactive));
   const inactive = withActivity.filter((p) => p.inactive).map((p) => ({ ...p, rank: null }));
   leaderboardActiveCount = active.length;
   leaderboardCache = [...active, ...inactive];
@@ -1499,8 +1510,10 @@ async function updateRankTrend(currentRank) {
 function podiumHtml(players) {
   if (!players.length) return "";
   const crown = '<svg class="podium-crown" width="26" height="18" viewBox="0 0 26 18" aria-hidden="true"><polygon points="2,16 0,4 7,9 13,1 19,9 26,4 24,16" fill="#c9f24c"/></svg>';
-  const col = (p, pos) => {
+  const col = (p, posFallback) => {
     if (!p) return "";
+    const rk = typeof p.rank === "number" ? p.rank : posFallback; // shared places: two players can both be 1
+    const pos = Math.min(rk, 3);
     const fam = lbRankFamily(p);
     const attr = fam ? ` data-rank="${fam}"` : "";
     const me = p.id === currentPlayer.id;
@@ -1511,10 +1524,14 @@ function podiumHtml(players) {
       <div class="podium-name">${teamMiniHtml(p)}<span class="podium-name-text">${p.name || "—"}</span></div>
       <div class="podium-tier">${tier}</div>
       <div class="podium-pts">${Math.round(p.ratingPoints ?? 0)}</div>
-      <div class="podium-bar">${pos}</div>
+      <div class="podium-bar">${rk}</div>
     </div>`;
   };
-  return `<div class="podium">${col(players[1], 2)}${col(players[0], 1)}${col(players[2], 3)}</div>`;
+  // normal: 2nd on the left, 1st in the middle, 3rd on the right. Tie for 1st: both firsts side by side, then 3rd.
+  const tiedFirst = players[1] && typeof players[0].rank === "number" && players[0].rank === players[1].rank;
+  return tiedFirst
+    ? `<div class="podium">${col(players[0], 1)}${col(players[1], 1)}${col(players[2], 3)}</div>`
+    : `<div class="podium">${col(players[1], 2)}${col(players[0], 1)}${col(players[2], 3)}</div>`;
 }
 
 function renderTopPlayers(list) {
@@ -2280,7 +2297,7 @@ function renderLeaderboard(data) {
   // inside a rank, positions restart from 1
   const shown = leaderboardFilter === "all"
     ? scope.filter((p) => !p.inactive)
-    : scope.filter((p) => !p.inactive).map((p, i) => ({ ...p, rank: i + 1 }));
+    : withSharedRanks(scope.filter((p) => !p.inactive));
   const inactiveList = scope.filter((p) => p.inactive);
 
   // "All" view: the top 3 stand on the podium and the list continues from #4.
