@@ -382,7 +382,7 @@ async function loadDesignsMonth() {
     const plain = (snap, pick) => { const out = []; snap.forEach((d) => out.push(pick ? pick(d) : { id: d.id, ...d.data() })); return out; };
     ds.result = computeMonthly({
       ym,
-      players: plain(pSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, ratingPoints: x.ratingPoints ?? null }; }),
+      players: plain(pSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, ratingPoints: x.ratingPoints ?? null, avatarUrl: x.avatarUrl || "" }; }),
       matches: plain(mSnap), history: plain(hSnap),
       tournaments: plain(tSnap, (d) => { const x = d.data(); return { id: d.id, name: x.name, pointsApplied: x.pointsApplied, appliedSummary: x.appliedSummary }; }),
       tiersEnabled: cfg.exists() ? !!cfg.data().tiersEnabled : false

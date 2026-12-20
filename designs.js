@@ -110,6 +110,13 @@ export function computeMonthly({ ym, players, matches, history, tournaments, tie
         name: t1.name, family: playerRankFamily(t1), tier: tierText(t1.ratingPoints), value: fmt(t1.ratingPoints), unit: "RATING POINTS",
         lines: lead !== null ? [`${fmt(lead)} points ahead of #2`] : [], runners: [], preview: `${t1.name} · ${fmt(t1.ratingPoints)}` });
     }
+    const tops = t1 ? b.list.filter((p) => p.ratingPoints === t1.ratingPoints).slice(0, 3) : [];
+    if (tops.length >= 2) {
+      add({ id: `first-${b.key}-shared`, group: "End of month · #1", title: `#1 shared · ${name}`, kind: "duo", tag: b.key === "all" ? "SHARED NUMBER ONE" : `SHARED NUMBER ONE · ${b.key.toUpperCase()}`, month: M,
+        sub: `${tops.length} players on exactly the same points`, accent: "gold",
+        entries: tops.map((p) => ({ name: p.name, avatarUrl: p.avatarUrl || "", family: playerRankFamily(p), tier: tierText(p.ratingPoints) })),
+        value: fmt(t1.ratingPoints), unit: "RATING POINTS", lines: [], preview: `${tops.map((p) => p.name).join(" & ")} · ${fmt(t1.ratingPoints)}` });
+    }
     if (b.list.length >= 3) {
       add({ id: `top3-${b.key}`, group: "End of month · Top 3", title: `Top 3 · ${name}`, kind: "podium", tag: "TOP 3", month: M, sub: b.key === "all" ? "Overall leaderboard" : `${cap(b.key)} leaderboard`,
         entries: b.list.slice(0, 3).map((p, i) => ({ place: i + 1, name: p.name, value: fmt(p.ratingPoints), family: playerRankFamily(p), tier: tierText(p.ratingPoints) })),
@@ -376,7 +383,41 @@ export async function drawDesign(canvas, d, format) {
     fitText(`${d.played} MATCHES TOGETHER`, W / 2, y + 10, CW - 90, 700, 26 * f, 16, "mono", SOFT, "center");
   };
 
-  await ({ hero, podium, list, promos, upset, numbers, pair }[d.kind])();
+  // ---- duo: shared number one — a big photo card per player and the shared points underneath ----
+  const loadPhoto = (src) => new Promise((resolve) => { if (!src) return resolve(null); const img = new Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = src; });
+  const duo = async () => {
+    const es = d.entries || [], n = Math.max(1, es.length), gap = 24;
+    const bannerH = story ? 300 : 250, ch = area - bannerH - 28, cw = (CW - gap * (n - 1)) / n, infoH = 168, photoH = ch - infoH;
+    for (let i = 0; i < es.length; i++) {
+      const e = es[i], x = X + i * (cw + gap), y = top;
+      ctx.fillStyle = PANEL; round(x, y, cw, ch, 30); ctx.fill();
+      // photo (cover-cropped, rounded on top) or the first letter when there is no photo yet
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(x + 30, y); ctx.arcTo(x + cw, y, x + cw, y + photoH, 30); ctx.lineTo(x + cw, y + photoH); ctx.lineTo(x, y + photoH); ctx.arcTo(x, y, x + cw, y, 30); ctx.closePath(); ctx.clip();
+      ctx.fillStyle = "#1c1c1c"; ctx.fillRect(x, y, cw, photoH);
+      const img = await loadPhoto(e.avatarUrl);
+      if (img && img.width && img.height) {
+        const sc = Math.max(cw / img.width, photoH / img.height), dw = img.width * sc, dh = img.height * sc;
+        ctx.drawImage(img, x + (cw - dw) / 2, y + (photoH - dh) / 2, dw, dh);
+      } else {
+        ctx.textAlign = "center"; setFont(900, 220); ctx.fillStyle = FAINT; ctx.fillText((e.name || "?").trim().charAt(0).toUpperCase(), x + cw / 2, y + photoH / 2 + 78);
+      }
+      ctx.restore();
+      ctx.strokeStyle = "rgba(227,183,78,0.55)"; ctx.lineWidth = 3; round(x, y, cw, ch, 30); ctx.stroke();
+      ctx.strokeStyle = "rgba(227,183,78,0.35)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, y + photoH); ctx.lineTo(x + cw, y + photoH); ctx.stroke();
+      // info strip
+      fitText("#1", x + cw / 2, y + photoH + 44, cw - 40, 700, 30, 20, "mono", GOLD, "center");
+      fitText(e.name, x + cw / 2, y + photoH + 100, cw - 40, 900, 46, 24, "cairo", TEXT, "center");
+      if (e.tier) fitText(e.tier, x + cw / 2, y + photoH + 142, cw - 40, 700, 26, 16, "cairo", e.family ? RANK_COLORS[e.family] : SOFT, "center");
+    }
+    // shared points banner
+    const by = top + ch + 28;
+    panel(X, by, CW, bannerH, 28, "rgba(201,242,76,0.5)", 3);
+    fitText(d.value, W / 2, by + bannerH / 2 + 28, CW - 90, 700, 130, 60, "mono", LIME, "center");
+    fitText(d.unit, W / 2, by + bannerH / 2 + 78, CW - 90, 700, 24, 16, "mono", SOFT, "center");
+  };
+
+  await ({ hero, podium, list, promos, upset, numbers, pair, duo }[d.kind])();
 
   ctx.textAlign = "center"; setFont(700, 24, "mono"); ctx.fillStyle = SOFT; ctx.fillText("padelx.me", W / 2, bottom + (story ? 56 : 46));
   return canvas;
