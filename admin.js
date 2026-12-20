@@ -4555,7 +4555,7 @@ async function drawResultsImage(canvas, data, format) {
   ctx.textAlign = "right";
   ctx.font = "600 20px Cairo, sans-serif";
   ctx.fillStyle = FAINT;
-  const moves = [players.promoted ? `▲ ${players.promoted} promoted` : "", players.dropped ? `▼ ${players.dropped} dropped` : ""].filter(Boolean).join("   ");
+  const moves = [players.promoted ? `▲ ${players.promoted} promoted` : "", players.dropped ? `▼ ${players.dropped} dropped` : "", players.some((x) => x.protection > 0) ? "prot = protection" : ""].filter(Boolean).join("   ");
   ctx.fillText(moves || `${players.length} players`, X + CW - 30, y + 44);
 
   const emblem = {};
@@ -4587,7 +4587,7 @@ async function drawResultsImage(canvas, data, format) {
     ctx.font = `700 ${twoLine ? 24 : 21}px 'Space Mono', monospace`;
     ctx.fillStyle = p.delta >= 0 ? LIME : RED;
     const deltaText = `${p.delta >= 0 ? "+" : ""}${p.delta.toFixed(1)}`;
-    ctx.fillText(deltaText, rightX, mid + (twoLine ? 8 : 7));
+    ctx.fillText(deltaText, rightX, mid + (twoLine ? (p.protection > 0 ? 1 : 8) : 7));
     const dw = ctx.measureText(deltaText).width;
     ctx.textAlign = "left";
     ctx.font = `700 ${twoLine ? 23 : 21}px Cairo, sans-serif`;
@@ -4618,10 +4618,12 @@ async function drawResultsImage(canvas, data, format) {
         ctx.fillText(p.tier, px, mid + 22);
       }
       if (p.protection > 0) {
-        // protection top-up (already included in the change above): small gold note at the end of the line
-        const endX = px + ctx.measureText(p.tier).width + (p.move !== 0 ? 18 : 0);
+        // protection top-up (already included in the big number): small gold note right under it
+        ctx.textAlign = "right";
+        ctx.font = "700 17px 'Space Mono', monospace";
         ctx.fillStyle = GOLD;
-        ctx.fillText(` · prot +${p.protection.toFixed(1)}`, endX, mid + 22);
+        ctx.fillText(`prot +${p.protection.toFixed(1)}`, rightX, mid + 24);
+        ctx.textAlign = "left";
       }
     } else {
       if (p.move !== 0) {
