@@ -4561,14 +4561,13 @@ async function drawResultsImage(canvas, data, format) {
   // points list grouped by rank (highest first): a header per rank, players below it by points; two columns, filled top to bottom
   const FAM_NAME = { elite: "ELITE", diamond: "DIAMOND", gold: "GOLD", silver: "SILVER", bronze: "BRONZE" };
   const items = [];
-  [...RANK_FAMILIES].reverse().forEach((fam) => {
-    const grp = players.filter((p) => p.family === fam).sort((a, b) => b.after - a.after || a.name.localeCompare(b.name));
-    if (!grp.length) return;
-    items.push({ header: fam, count: grp.length });
-    grp.forEach((p) => items.push({ p }));
+  const sorted = [...players].sort((a, b) => b.after - a.after || a.name.localeCompare(b.name));
+  sorted.forEach((p) => {
+    const lastHeader = items.slice().reverse().find((it) => it.header);
+    if (!lastHeader || lastHeader.header !== p.tier) items.push({ header: p.tier, fam: p.family, count: sorted.filter((q) => q.tier === p.tier).length });
+    items.push({ p });
   });
-  players.filter((p) => !p.family).forEach((p) => items.push({ p })); // (nobody should be unranked here, but never drop a player)
-  const HU = 1.2; // header height in row units
+  const HU = 1.0; // header height in row units
   const units = (it) => (it.header ? HU : 1);
   const totalU = items.reduce((s, it) => s + units(it), 0);
   let split = items.length, run = 0;
@@ -4588,19 +4587,19 @@ async function drawResultsImage(canvas, data, format) {
     ctx.fill();
   };
   const emblem = {};
-  for (const f of RANK_FAMILIES) emblem[f] = await svgToImage(rankEmblemSvg(f, "", 26));
+  for (const it of items) if (it.header && !emblem[it.header]) emblem[it.header] = await svgToImage(rankEmblemSvg(it.fam, "", 26));
   cols.forEach((col, ci) => {
     const cx = X + 30 + ci * colW;
     const rightX = cx + colW - 24;
     let ry = listTop;
     col.forEach((it) => {
       if (it.header) {
-        const hh = rowH * HU, hc = ry + hh - rowH * 0.5, col2 = RANK_COLORS[it.header] || SOFT;
+        const hh = rowH * HU, hc = ry + hh - rowH * 0.5, col2 = RANK_COLORS[it.fam] || SOFT;
         if (emblem[it.header]) ctx.drawImage(emblem[it.header], cx, hc - 15, 23, 26);
         ctx.textAlign = "left";
         ctx.font = "700 22px 'Space Mono', monospace";
         ctx.fillStyle = col2;
-        ctx.fillText(FAM_NAME[it.header] || it.header.toUpperCase(), cx + 34, hc + 8);
+        ctx.fillText(it.header.toUpperCase(), cx + 34, hc + 8);
         ctx.textAlign = "right";
         ctx.font = "600 18px 'Space Mono', monospace";
         ctx.fillStyle = FAINT;
@@ -4623,11 +4622,6 @@ async function drawResultsImage(canvas, data, format) {
       ctx.moveTo(cx, ry + rowH);
       ctx.lineTo(rightX, ry + rowH);
       ctx.stroke();
-      // level inside the rank (Diamond 2 -> "2"), then the name
-      ctx.textAlign = "left";
-      ctx.font = `600 ${fs - 4}px 'Space Mono', monospace`;
-      ctx.fillStyle = FAINT;
-      ctx.fillText((p.tier.split(" ").pop() || "").replace(/\D/g, ""), cx + 2, mid + fs * 0.33);
       // change (right): ▲ lime / ▼ red / flat; points before it
       const flat = Math.abs(p.delta) < 0.05;
       const dText = Math.abs(p.delta).toFixed(1);
@@ -4644,7 +4638,7 @@ async function drawResultsImage(canvas, data, format) {
       const pw2 = ctx.measureText(String(p.after)).width;
       // name (+ gold protection note right after it)
       ctx.textAlign = "left";
-      const nameX = cx + 30;
+      const nameX = cx + 4;
       const chip = p.protection > 0 ? `prot +${p.protection.toFixed(1)}` : "";
       ctx.font = "600 15px 'Space Mono', monospace";
       const chipW = chip ? ctx.measureText(chip).width + 10 : 0;
