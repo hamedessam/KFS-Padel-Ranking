@@ -4558,83 +4558,110 @@ async function drawResultsImage(canvas, data, format) {
   const moves = [players.promoted ? `▲ ${players.promoted} promoted` : "", players.dropped ? `▼ ${players.dropped} dropped` : "", players.some((x) => x.protection > 0) ? "prot = protection" : ""].filter(Boolean).join("   ");
   ctx.fillText(moves || `${players.length} players`, X + CW - 30, y + 44);
 
+  // points list grouped by rank (highest first): a header per rank, players below it by points; two columns, filled top to bottom
+  const FAM_NAME = { elite: "ELITE", diamond: "DIAMOND", gold: "GOLD", silver: "SILVER", bronze: "BRONZE" };
+  const items = [];
+  [...RANK_FAMILIES].reverse().forEach((fam) => {
+    const grp = players.filter((p) => p.family === fam).sort((a, b) => b.after - a.after || a.name.localeCompare(b.name));
+    if (!grp.length) return;
+    items.push({ header: fam, count: grp.length });
+    grp.forEach((p) => items.push({ p }));
+  });
+  players.filter((p) => !p.family).forEach((p) => items.push({ p })); // (nobody should be unranked here, but never drop a player)
+  const HU = 1.2; // header height in row units
+  const units = (it) => (it.header ? HU : 1);
+  const totalU = items.reduce((s, it) => s + units(it), 0);
+  let split = items.length, run = 0;
+  for (let i = 0; i < items.length; i++) { run += units(items[i]); if (run >= totalU / 2) { split = i + 1; break; } }
+  if (split > 1 && items[split - 1].header) split -= 1; // never leave a header alone at the bottom of a column
+  const cols = [items.slice(0, split), items.slice(split)];
+  const colU = Math.max(...cols.map((c) => c.reduce((s, it) => s + units(it), 0)), 1);
+  const listTop = y + 68;
+  const rowH = Math.min(story ? 74 : 64, (panelH - 68 - 18) / colU);
+  const colW = (CW - 60) / 2;
+  const tri = (x, ty, up, color, s) => {
+    ctx.beginPath();
+    if (up) { ctx.moveTo(x, ty + s); ctx.lineTo(x + s * 1.1, ty + s); ctx.lineTo(x + s * 0.55, ty); }
+    else { ctx.moveTo(x, ty); ctx.lineTo(x + s * 1.1, ty); ctx.lineTo(x + s * 0.55, ty + s); }
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  };
   const emblem = {};
   for (const f of RANK_FAMILIES) emblem[f] = await svgToImage(rankEmblemSvg(f, "", 26));
-  const rowsPerCol = Math.max(1, Math.ceil(players.length / 2));
-  const listTop = y + 68;
-  const rowH = Math.min(story ? 84 : 78, (panelH - 68 - 18) / rowsPerCol);
-  const twoLine = rowH >= 50;
-  const colW = (CW - 60) / 2;
-  players.forEach((p, i) => {
-    const col = i < rowsPerCol ? 0 : 1;
-    const ri = col === 0 ? i : i - rowsPerCol;
-    const cx = X + 30 + col * (colW + 0);
-    const ry = listTop + ri * rowH;
-    if (ri > 0) {
+  cols.forEach((col, ci) => {
+    const cx = X + 30 + ci * colW;
+    const rightX = cx + colW - 24;
+    let ry = listTop;
+    col.forEach((it) => {
+      if (it.header) {
+        const hh = rowH * HU, hc = ry + hh - rowH * 0.5, col2 = RANK_COLORS[it.header] || SOFT;
+        if (emblem[it.header]) ctx.drawImage(emblem[it.header], cx, hc - 15, 23, 26);
+        ctx.textAlign = "left";
+        ctx.font = "700 22px 'Space Mono', monospace";
+        ctx.fillStyle = col2;
+        ctx.fillText(FAM_NAME[it.header] || it.header.toUpperCase(), cx + 34, hc + 8);
+        ctx.textAlign = "right";
+        ctx.font = "600 18px 'Space Mono', monospace";
+        ctx.fillStyle = FAINT;
+        ctx.fillText(String(it.count), rightX, hc + 7);
+        ctx.strokeStyle = col2;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx, ry + hh - 2);
+        ctx.lineTo(rightX, ry + hh - 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ry += hh;
+        return;
+      }
+      const p = it.p, mid = ry + rowH / 2, fs = Math.min(22, Math.max(17, rowH * 0.36));
       ctx.strokeStyle = "rgba(245,243,234,0.07)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.moveTo(cx, ry);
-      ctx.lineTo(cx + colW - 24, ry);
+      ctx.moveTo(cx, ry + rowH);
+      ctx.lineTo(rightX, ry + rowH);
       ctx.stroke();
-    }
-    const mid = ry + rowH / 2;
-    if (p.family) ctx.drawImage(emblem[p.family], cx, mid - 13, 23, 26);
-    const tx = cx + 36;
-    const rightX = cx + colW - 24;
-    // change: lime when up, red when down
-    ctx.textAlign = "right";
-    ctx.font = `700 ${twoLine ? 24 : 21}px 'Space Mono', monospace`;
-    ctx.fillStyle = p.delta >= 0 ? LIME : RED;
-    const deltaText = `${p.delta >= 0 ? "+" : ""}${p.delta.toFixed(1)}`;
-    ctx.fillText(deltaText, rightX, mid + (twoLine ? (p.protection > 0 ? 1 : 8) : 7));
-    const dw = ctx.measureText(deltaText).width;
-    ctx.textAlign = "left";
-    ctx.font = `700 ${twoLine ? 23 : 21}px Cairo, sans-serif`;
-    ctx.fillStyle = TEXT;
-    const nameMax = rightX - dw - 14 - tx - (twoLine ? 0 : 92);
-    const shownName = fit(p.name, nameMax - (twoLine ? 0 : 22));
-    ctx.fillText(shownName, tx, mid + (twoLine ? -4 : 7));
-    const tri = (x, ty, up, color, s) => {
-      ctx.beginPath();
-      if (up) { ctx.moveTo(x, ty + s); ctx.lineTo(x + s * 1.1, ty + s); ctx.lineTo(x + s * 0.55, ty); }
-      else { ctx.moveTo(x, ty); ctx.lineTo(x + s * 1.1, ty); ctx.lineTo(x + s * 0.55, ty + s); }
-      ctx.closePath();
-      ctx.fillStyle = color;
-      ctx.fill();
-    };
-    if (twoLine) {
-      ctx.font = "600 17px 'Space Mono', monospace";
-      ctx.fillStyle = p.family ? RANK_COLORS[p.family] : FAINT;
-      const pre = `${p.before} → ${p.after}  ·  `;
-      ctx.fillText(pre, tx, mid + 22);
-      const px = tx + ctx.measureText(pre).width;
-      if (p.move !== 0) {
-        // the tier changed: show the arrow and the NEW tier in lime (up) or red (down)
-        tri(px, mid + 10, p.move > 0, p.move > 0 ? LIME : RED, 12);
-        ctx.fillStyle = p.move > 0 ? LIME : RED;
-        ctx.fillText(p.tier, px + 18, mid + 22);
-      } else {
-        ctx.fillText(p.tier, px, mid + 22);
-      }
-      if (p.protection > 0) {
-        // protection top-up (already included in the big number): small gold note right under it
-        ctx.textAlign = "right";
-        ctx.font = "700 17px 'Space Mono', monospace";
-        ctx.fillStyle = GOLD;
-        ctx.fillText(`prot +${p.protection.toFixed(1)}`, rightX, mid + 24);
-        ctx.textAlign = "left";
-      }
-    } else {
-      if (p.move !== 0) {
-        ctx.font = `700 21px Cairo, sans-serif`;
-        tri(tx + ctx.measureText(shownName).width + 8, mid - 1, p.move > 0, p.move > 0 ? LIME : RED, 11);
-      }
+      // level inside the rank (Diamond 2 -> "2"), then the name
+      ctx.textAlign = "left";
+      ctx.font = `600 ${fs - 4}px 'Space Mono', monospace`;
+      ctx.fillStyle = FAINT;
+      ctx.fillText((p.tier.split(" ").pop() || "").replace(/\D/g, ""), cx + 2, mid + fs * 0.33);
+      // change (right): ▲ lime / ▼ red / flat; points before it
+      const flat = Math.abs(p.delta) < 0.05;
+      const dText = Math.abs(p.delta).toFixed(1);
       ctx.textAlign = "right";
-      ctx.font = "600 16px 'Space Mono', monospace";
-      ctx.fillStyle = SOFT;
-      ctx.fillText(String(p.after), rightX - dw - 14, mid + 6);
-    }
+      ctx.font = `700 ${fs}px 'Space Mono', monospace`;
+      ctx.fillStyle = flat ? FAINT : p.delta > 0 ? LIME : RED;
+      ctx.fillText(dText, rightX, mid + fs * 0.33);
+      const dw = ctx.measureText(dText).width;
+      if (!flat) tri(rightX - dw - 20, mid - 8, p.delta > 0, p.delta > 0 ? LIME : RED, 12);
+      ctx.font = `600 ${fs}px 'Space Mono', monospace`;
+      ctx.fillStyle = TEXT;
+      const ptsRight = rightX - dw - 36;
+      ctx.fillText(String(p.after), ptsRight, mid + fs * 0.33);
+      const pw2 = ctx.measureText(String(p.after)).width;
+      // name (+ gold protection note right after it)
+      ctx.textAlign = "left";
+      const nameX = cx + 30;
+      const chip = p.protection > 0 ? `prot +${p.protection.toFixed(1)}` : "";
+      ctx.font = "600 15px 'Space Mono', monospace";
+      const chipW = chip ? ctx.measureText(chip).width + 10 : 0;
+      ctx.font = `700 ${fs}px Cairo, sans-serif`;
+      const nameMax = ptsRight - pw2 - 14 - nameX - chipW;
+      const shown = fit(p.name, nameMax - (p.move > 0 ? 18 : 0));
+      ctx.fillStyle = TEXT;
+      ctx.fillText(shown, nameX, mid + fs * 0.33);
+      let afterName = nameX + ctx.measureText(shown).width;
+      if (p.move > 0) { tri(afterName + 8, mid - 6, true, LIME, 11); afterName += 18; }
+      if (chip) {
+        ctx.font = "600 15px 'Space Mono', monospace";
+        ctx.fillStyle = GOLD;
+        ctx.fillText(chip, afterName + 10, mid + 5);
+      }
+      ry += rowH;
+    });
   });
 
   // footer
