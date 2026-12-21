@@ -821,10 +821,12 @@ export async function createFixtures(tid, fixtures) {
 
 // extra.kind = "walkover" (an excused walkover: no points) | null ;
 // extra.forfeit = 1 | 2 (that team forfeited: recorded as a 3-6 loss, points DO apply) | null.
+// extra.noShow = 1 | 2 (together with kind "walkover": that team didn't arrive on time — same as an
+// excused walkover for points/standings, but recorded as a late no-show) | null.
 // A normal save resets all of them, so editing a result back to a normal one works.
 export async function saveFixtureScore(tid, fixtureId, score1, score2, extra = {}) {
   await updateDoc(doc(db, "tournaments", tid, "fixtures", fixtureId), {
-    score1, score2, done: true, kind: extra.kind ?? null, forfeit: extra.forfeit ?? null, retired: null
+    score1, score2, done: true, kind: extra.kind ?? null, forfeit: extra.forfeit ?? null, retired: null, noShow: extra.noShow ?? null
   });
 }
 

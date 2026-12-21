@@ -296,11 +296,12 @@ const pvwDate = (ts) => (ts && ts.toDate ? fmtReportDate(ts.toDate()) : "—");
 const pvwSecs = (ts) => (ts && ts.toDate ? ts.toDate().getTime() : 0);
 
 async function pvwBuild(playerId) {
-  const [pSnap, hSnap, cSnap, oSnap] = await Promise.all([
+  const [pSnap, hSnap, cSnap, oSnap, lateSnap] = await Promise.all([
     getDoc(doc(db, "players", playerId)),
     getDocs(query(collection(db, "ratingHistory"), where("playerId", "==", playerId))),
     getDocs(query(collection(db, "coinTransactions"), where("playerId", "==", playerId))),
-    getDocs(query(collection(db, "storeOrders"), where("playerId", "==", playerId)))
+    getDocs(query(collection(db, "storeOrders"), where("playerId", "==", playerId))),
+    getDocs(query(collection(db, "tournaments"), where("noShowIds", "array-contains", playerId))).catch(() => null) // late no-shows (tournaments where this player didn't arrive in time)
   ]);
   if (!pSnap.exists()) throw new Error("PLAYER_GONE");
   const p = { id: pSnap.id, ...pSnap.data() };
@@ -329,8 +330,10 @@ async function pvwBuild(playerId) {
       ${stat("Points", ranked ? Math.round(p.ratingPoints) : "—")}
       ${stat("Position", ranked ? `#${pos} of ${rankedCount}` : "—")}
       ${stat("Coins", p.coinsBalance ?? 0)}
+      ${stat("Late no-shows", lateSnap ? lateSnap.size : "—")}
       ${stat("Matches", `${p.matchesPlayed ?? 0} <span style="font-size:12px; font-weight:600; color:var(--text-soft);">(${p.wins ?? 0}W · ${p.losses ?? 0}L)</span>`)}
     </div>
+    ${lateSnap && lateSnap.size ? `<h2 style="font-size:14px; margin:14px 0 6px;">Late no-shows</h2>${table(["Tournament", "Date"], lateSnap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => pvwSecs(b.createdAt) - pvwSecs(a.createdAt)).map((tt) => [escapeHtml(tt.name || "—"), pvwDate(tt.createdAt)]), "")}` : ""}
     <h2 style="font-size:14px; margin:14px 0 6px;">Recent matches (last 10)</h2>
     ${table(["Date", "Result", "Points", "Rating after"], hist.slice(0, 10).map((h) => [pvwDate(h.createdAt), h.actualResult >= 0.5 ? "Win" : "Loss", signed(h.pointsChange ?? 0), Math.round(h.ratingAfter ?? 0)]), "No rated matches yet.")}
     <h2 style="font-size:14px; margin:14px 0 6px;">Coin history (last 15) · spent in the Market: ${spent}</h2>
@@ -3812,6 +3815,12 @@ async function loadResults(tid) {
     rs.tournament = { id: tid, ...tSnap.data() };
     rs.teams = teams;
     rs.fixtures = fixtures;
+    // players who were a late no-show in this tournament, kept on the tournament so the Player View can count them cheaply (only written when it differs)
+    const lateIds = [...new Set(fixtures.filter((f) => f.noShow === 1 || f.noShow === 2).flatMap((f) => (f.noShow === 1 ? f.team1Players : f.team2Players) || []).filter(Boolean))].sort();
+    const savedLate = [...(rs.tournament.noShowIds || [])].sort();
+    if (lateIds.join("|") !== savedLate.join("|")) {
+      try { await updateDoc(doc(db, "tournaments", tid), { noShowIds: lateIds }); rs.tournament.noShowIds = lateIds; } catch (e) { console.error(e); }
+    }
     const ids = new Set(fixturePlayerIds(fixtures));
     teams.forEach((tm) => { if (tm.player1Id) ids.add(tm.player1Id); if (tm.player2Id) ids.add(tm.player2Id); });
     const players = await fetchPlayersByIds([...ids]);
@@ -3840,7 +3849,9 @@ function rsFixtureRow(f, locked) {
         <span style="font-family:var(--font-mono); font-size:11px; color:var(--text-soft);">#${f.order} · ${escapeHtml(f.label)}</span>
         ${f.done
           ? (f.kind === "walkover"
-            ? '<span class="badge-pill silver">✓ Excused walkover · no points</span>'
+            ? (f.noShow
+              ? `<span class="badge-pill bronze">✓ No-show (T${f.noShow === 1 ? f.team1Number : f.team2Number} late) · no points</span>`
+              : '<span class="badge-pill silver">✓ Excused walkover · no points</span>')
             : f.forfeit || f.retired
               ? `<span class="badge-pill bronze">✓ Forfeit (T${(f.forfeit || f.retired) === 1 ? f.team1Number : f.team2Number})</span>`
               : '<span class="badge-pill gold">✓ Done</span>')
@@ -3853,12 +3864,14 @@ function rsFixtureRow(f, locked) {
         <button class="link-btn" data-more-fx="${f.id}" type="button" style="font-size:12px;">Forfeit / walkover…</button>
       </div>
       <div class="hidden" data-more-block="${f.id}" style="margin-top:8px; padding:10px 12px; background:var(--panel-alt); border:1px solid var(--border); border-radius:var(--radius-sm);">
-        <div style="font-size:12px; color:var(--text-soft); line-height:1.6; margin-bottom:8px;"><strong>Forfeit</strong> = a team didn't show up, left, or stopped mid-match without an accepted excuse: it's recorded as a 3-6 loss for that team and points apply like any played match.<br><strong>Excused walkover</strong> = an excuse you accept (injury, emergency): the other team wins 6-0 in the standings and nobody gets or loses points.</div>
+        <div style="font-size:12px; color:var(--text-soft); line-height:1.6; margin-bottom:8px;"><strong>Forfeit</strong> = a team didn't show up, left, or stopped mid-match without an accepted excuse: it's recorded as a 3-6 loss for that team and points apply like any played match.<br><strong>Excused walkover</strong> = an excuse you accept (injury, emergency): the other team wins 6-0 in the standings and nobody gets or loses points.<br><strong>No-show (late)</strong> = a team didn't arrive in time: same effect as an excused walkover (they lose the match in the standings, nobody gets or loses rating points) but it is recorded as a late no-show for those players.</div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="ff1" type="button">T${f.team1Number} forfeits</button>
           <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="ff2" type="button">T${f.team2Number} forfeits</button>
           <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="wo1" type="button">Excused: T${f.team1Number} wins</button>
           <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="wo2" type="button">Excused: T${f.team2Number} wins</button>
+          <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="ns1" type="button">T${f.team1Number} no-show (late)</button>
+          <button class="btn btn-ghost btn-sm" data-special-fx="${f.id}" data-mode="ns2" type="button">T${f.team2Number} no-show (late)</button>
         </div>
       </div>`}
     </div>`;
@@ -4225,6 +4238,8 @@ async function rsSaveFixture(fxId) {
 //              -> recorded as a 3-6 loss for it; points apply like any played match
 //  wo1 / wo2 : an excuse you accept (injury, emergency): the team named in the button wins
 //              6-0 in the standings / bracket and NOBODY gets or loses points
+//  ns1 / ns2 : that team didn't arrive in time -> same as a walkover (the other team wins 6-0,
+//              no points for anyone) and recorded as a late no-show for that team's players
 async function rsSaveSpecial(fxId, mode) {
   rsClear();
   const f = rs.fixtures.find((x) => x.id === fxId);
@@ -4238,6 +4253,12 @@ async function rsSaveSpecial(fxId, mode) {
     if (!confirm(`${tn(l)} forfeits (didn't show up / left / stopped without an accepted excuse).\n\nRecorded as a 3-6 loss for ${tn(l)} and a win for ${tn(w)}. Points apply like any played match.\n\nSave?`)) return;
     s1 = l === 1 ? 3 : 6; s2 = l === 1 ? 6 : 3;
     extra = { forfeit: l };
+  } else if (mode === "ns1" || mode === "ns2") {
+    const l = mode === "ns1" ? 1 : 2;
+    const w = l === 1 ? 2 : 1;
+    if (!confirm(`${tn(l)} didn't arrive in time (late no-show).\n\n${tn(w)} wins 6-0 in the standings and the bracket, but NO points are given or taken for anyone. The match counts as a late no-show for the players of ${tn(l)}.\n\nSave?`)) return;
+    s1 = w === 1 ? 6 : 0; s2 = w === 1 ? 0 : 6;
+    extra = { kind: "walkover", noShow: l };
   } else {
     const w = mode === "wo1" ? 1 : 2;
     if (!confirm(`Excused walkover: ${tn(w)} wins without a real match (the other team has an excuse you accept, e.g. injury).\n\nIn the standings and the bracket it counts as a 6-0 win, but NO points are given or taken for anyone.\n\nSave?`)) return;
@@ -4245,7 +4266,7 @@ async function rsSaveSpecial(fxId, mode) {
     extra = { kind: "walkover" };
   }
 
-  const updated = rs.fixtures.map((x) => (x.id === fxId ? { ...x, score1: s1, score2: s2, done: true, kind: extra.kind ?? null, forfeit: extra.forfeit ?? null } : x));
+  const updated = rs.fixtures.map((x) => (x.id === fxId ? { ...x, score1: s1, score2: s2, done: true, kind: extra.kind ?? null, forfeit: extra.forfeit ?? null, noShow: extra.noShow ?? null } : x));
   const br = deriveBracket(updated, rs.tournament.bracketOverrides || {}, rsGc());
   if (br.staleIds.length && !rsConfirmStale(br.staleIds)) return;
 
@@ -4254,7 +4275,7 @@ async function rsSaveSpecial(fxId, mode) {
       await saveFixtureScore(rs.tid, fxId, s1, s2, extra);
       if (br.staleIds.length) await deleteFixtures(rs.tid, br.staleIds);
       await loadResults(rs.tid);
-      rsOk(extra.kind === "walkover" ? "Excused walkover saved — no points for this match." : "Forfeit saved.");
+      rsOk(extra.noShow ? "No-show saved — no points for this match; the late team is recorded." : extra.kind === "walkover" ? "Excused walkover saved — no points for this match." : "Forfeit saved.");
     } catch (err) {
       console.error(err);
       rsErr("Something went wrong saving that result. Try again.");
